@@ -1,0 +1,60 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "vrt-service",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "upload_source_maps": true,
+  "observability": { "enabled": true },
+
+  "assets": {
+    "not_found_handling": "single-page-application",
+    // Everything that is not the SPA goes to the Worker first.
+    "run_worker_first": ["/api/*", "/auth/*", "/img/*", "/_sb/*", "/mcp"]
+  },
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "vrt-service",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "vrt-service" }],
+
+  "browser": { "binding": "BROWSER" },
+
+  // Daily retention run (03:00 UTC): deletes old builds and the images/files only they used.
+  "triggers": { "crons": ["0 3 * * *"] },
+
+  "workflows": [
+    {
+      "name": "vrt-capture",
+      "binding": "CAPTURE_WORKFLOW",
+      "class_name": "CaptureWorkflow"
+    }
+  ],
+
+  "vars": {
+    // Public origin of this deployment. Leave empty to use the origin of the incoming request.
+    "PUBLIC_URL": "",
+    // Capture speed: browsers per build x pages per browser run in parallel.
+    // Pages cost nothing extra; browsers do once more than 10 are open at the same time.
+    "CAPTURE_BROWSERS": "2",
+    "CAPTURE_PAGES": "4",
+    // Spending limits. See "Cost and limits" in the README before raising any of them.
+    "MAX_CONCURRENT_BROWSERS": "10",
+    "BROWSER_MINUTES_PER_DAY": "120",
+    "MAX_SNAPSHOTS_PER_BUILD": "5000",
+    "MAX_BUILD_MB": "300",
+    "RETENTION_DAYS": "30",
+    // People sign in with GitHub or through Cloudflare Access; set up at least one of the two.
+    // Who may sign in with GitHub (comma separated). Nobody can until one of these is set.
+    "GITHUB_ALLOWED_USERS": "",
+    "GITHUB_ALLOWED_ORGS": "",
+    // Set both to trust Cloudflare Access as the identity provider.
+    "ACCESS_TEAM_DOMAIN": "",
+    "ACCESS_AUD": ""
+  }
+}

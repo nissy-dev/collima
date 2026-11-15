@@ -1,0 +1,58 @@
+{
+  "name": "vrt-service",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Self-hosted visual regression testing review site for Storybook, running entirely on Cloudflare.",
+  "scripts": {
+    "dev": "vite dev",
+    "build": "vite build",
+    "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "typegen": "wrangler types",
+    "typecheck": "wrangler types && tsc -p tsconfig.worker.json && tsc -p tsconfig.web.json",
+    "test": "vitest run",
+    "lint": "biome check",
+    "format": "biome check --write",
+    "storybook": "storybook dev -p 6006",
+    "build-storybook": "storybook build",
+    "vrt": "storybook build && node cli/vrt.mjs upload storybook-static"
+  },
+  "cloudflare": {
+    "bindings": {
+      "GITHUB_CLIENT_ID": {
+        "description": "GitHub OAuth App client ID, for \"Sign in with GitHub\". Leave empty if you protect the site with Cloudflare Access instead, or to set it up after deploying."
+      },
+      "GITHUB_CLIENT_SECRET": {
+        "description": "GitHub OAuth App client secret."
+      },
+      "GITHUB_TOKEN": {
+        "description": "Optional. GitHub token with `Commit statuses: write` and `Pull requests: write` on your repositories. Enables commit statuses and PR comments. Leave empty to disable."
+      }
+    }
+  },
+  "dependencies": {
+    "@cloudflare/puppeteer": "2.0.0",
+    "fast-png": "8.0.0",
+    "hono": "4.13.16",
+    "jose": "6.2.15",
+    "pixelmatch": "8.0.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "wouter": "3.13.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.5",
+    "@cloudflare/vite-plugin": "1.67.0",
+    "@cloudflare/vitest-plugin": "1.5.1",
+    "@storybook/react-vite": "10.6.5",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.2.1",
+    "storybook": "10.6.5",
+    "typescript": "7.0.2",
+    "vite": "8.3.6",
+    "vitest": "5.1.0",
+    "wrangler": "4.157.0"
+  }
+}

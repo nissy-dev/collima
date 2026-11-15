@@ -1,0 +1,4 @@
+DEV_USER=dev # Local development only: sign in as this name without GitHub or Cloudflare Access. Ignored unless the site is opened as localhost.
+GITHUB_TOKEN= # Optional: enables commit statuses and PR comments.
+GITHUB_CLIENT_ID= # Optional: enables "Sign in with GitHub".
+GITHUB_CLIENT_SECRET= # Optional: GitHub OAuth App client secret.
