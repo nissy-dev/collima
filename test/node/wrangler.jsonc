@@ -1,0 +1,7 @@
+{
+  // Bindings for the tests only: a throwaway local D1 database and R2 bucket.
+  "name": "vrt-service-test",
+  "compatibility_date": "2026-11-01",
+  "d1_databases": [{ "binding": "DB", "database_name": "vrt-service-test", "database_id": "test" }],
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "vrt-service-test" }]
+}

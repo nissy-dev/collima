@@ -1,0 +1,116 @@
+import { describe, expect, it } from "vitest";
+import type { Env } from "../src/worker/env";
+import { limits, utcDay } from "../src/worker/limits";
+import { forgetSigningKey } from "../src/worker/secret";
+import { keys, storybookToken } from "../src/worker/storage";
+import { contentTypeFor, hmacHex, randomHex, safeEqual, sha256Hex } from "../src/worker/util";
+import { createTestEnv } from "./helpers";
+
+describe("util", () => {
+  it("hashes strings and bytes alike", async () => {
+    const expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    expect(await sha256Hex("abc")).toBe(expected);
+    expect(await sha256Hex(new TextEncoder().encode("abc"))).toBe(expected);
+  });
+
+  it("signs with HMAC-SHA256", async () => {
+    // RFC 4231, test case 2.
+    expect(await hmacHex("Jefe", "what do ya want for nothing?")).toBe(
+      "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
+    );
+  });
+
+  it("compares strings of any length", async () => {
+    expect(await safeEqual("secret", "secret")).toBe(true);
+    expect(await safeEqual("secret", "secreT")).toBe(false);
+    expect(await safeEqual("secret", "secret-and-more")).toBe(false);
+    expect(await safeEqual("", "")).toBe(true);
+  });
+
+  it("generates random hex of the requested size", () => {
+    expect(randomHex(8)).toMatch(/^[0-9a-f]{16}$/);
+    expect(randomHex(8)).not.toBe(randomHex(8));
+  });
+
+  it.each([
+    ["index.html", "text/html; charset=utf-8"],
+    ["assets/app-BX3.JS", "text/javascript; charset=utf-8"],
+    ["assets/app.js.map", "application/json; charset=utf-8"],
+    ["fonts/inter.woff2", "font/woff2"],
+    ["logo.svg", "image/svg+xml"],
+    ["no-extension", "application/octet-stream"],
+    ["archive.unknown", "application/octet-stream"],
+  ])("serves %s as %s", (path, type) => {
+    expect(contentTypeFor(path)).toBe(type);
+  });
+});
+
+describe("storage", () => {
+  it("keeps the objects of different projects apart", () => {
+    expect(keys.file("demo", "abc")).toBe("files/demo/abc");
+    expect(keys.image("demo", "abc")).toBe("images/demo/abc.png");
+    expect(keys.manifest("b1")).toBe("builds/b1/manifest.json");
+  });
+
+  it("derives a different Storybook token per build, per purpose and per signing key", async () => {
+    const { env } = await createTestEnv();
+    const view = await storybookToken(env, "b1", "view");
+    expect(view).toMatch(/^[0-9a-f]{40}$/);
+    expect(await storybookToken(env, "b1", "view")).toBe(view);
+    expect(await storybookToken(env, "b1", "capture")).not.toBe(view);
+    expect(await storybookToken(env, "b2", "view")).not.toBe(view);
+
+    await env.DB.prepare("DELETE FROM settings WHERE key = 'signing_key'").run();
+    forgetSigningKey();
+    expect(await storybookToken(env, "b1", "view")).not.toBe(view);
+  });
+});
+
+describe("limits", () => {
+  it("has defaults that stay within what Workers Paid includes", () => {
+    expect(limits({} as Env)).toEqual({
+      browsers: 2,
+      pages: 4,
+      maxConcurrentBrowsers: 10,
+      browserMinutesPerDay: 120,
+      maxSnapshotsPerBuild: 5000,
+      maxBuildBytes: 300 * 1024 * 1024,
+      retentionDays: 30,
+    });
+  });
+
+  it("reads the configured values", () => {
+    const env = { CAPTURE_BROWSERS: "4", CAPTURE_PAGES: "6", MAX_BUILD_MB: "50", RETENTION_DAYS: "7" } as Env;
+    expect(limits(env)).toMatchObject({
+      browsers: 4,
+      pages: 6,
+      maxBuildBytes: 50 * 1024 * 1024,
+      retentionDays: 7,
+    });
+  });
+
+  it("falls back to the default for values that would disable a limit", () => {
+    const env = {
+      CAPTURE_BROWSERS: "0",
+      CAPTURE_PAGES: "-3",
+      BROWSER_MINUTES_PER_DAY: "unlimited",
+      MAX_SNAPSHOTS_PER_BUILD: "",
+    } as Env;
+    expect(limits(env)).toMatchObject({
+      browsers: 2,
+      pages: 4,
+      browserMinutesPerDay: 120,
+      maxSnapshotsPerBuild: 5000,
+    });
+  });
+
+  it("clamps values that are out of range", () => {
+    const env = { CAPTURE_BROWSERS: "1000", CAPTURE_PAGES: "1000", MAX_CONCURRENT_BROWSERS: "100000" } as Env;
+    expect(limits(env)).toMatchObject({ browsers: 64, pages: 16, maxConcurrentBrowsers: 200 });
+  });
+
+  it("counts days in UTC", () => {
+    expect(utcDay(Date.UTC(2026, 0, 31, 23, 59, 59))).toBe("2026-01-31");
+    expect(utcDay(Date.UTC(2026, 1, 1, 0, 0, 0))).toBe("2026-02-01");
+  });
+});
