@@ -245,10 +245,11 @@ pnpm dev
 `DEV_USER` in `.dev.vars` lets you sign in locally without GitHub or Cloudflare Access. It only works when the site is opened as `localhost`, so it has no effect on a deployment.
 
 ```sh
-pnpm lint        # Biome; pnpm format fixes what can be fixed
-pnpm typecheck
-pnpm test
+aqua install     # once: actionlint, shellcheck, zizmor and cccc, pinned in aqua.yaml
+pnpm verify      # everything CI runs; pnpm format fixes what Biome can fix
 ```
+
+Decisions are recorded in [`docs/`](docs/README.md), and the workflow for coding agents is in `AGENTS.md`.
 
 Dependencies are pinned to exact versions, and only versions that have been public for at least 7 days are installed (`minimumReleaseAge` in `pnpm-workspace.yaml`). See `AGENTS.md`.
 

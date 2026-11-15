@@ -1,6 +1,18 @@
 # Instructions for coding agents
 
 Read `README.md` first: it describes what the service does, how it is built and how to run it.
+Decisions are recorded in `docs/` (design docs and ADRs, see `docs/README.md`).
+
+## Workflow
+
+Start every non-trivial change with the `vrt-develop` skill (`.agents/skills/`, also visible as
+`.claude/skills` and `.cursor/skills`). It runs the phases in order: decide the spec
+(`vrt-decide-spec`), decide the architecture (`vrt-decide-architecture`), implement
+(`vrt-implement`), verify (`vrt-verify`, `vrt-model-check`), and review (`vrt-security-review`,
+`vrt-review`).
+
+Prefer a check to a sentence: when a rule can be enforced by a type, a lint, a test, a model in
+`spec/` or a row in `spec/features.ts`, enforce it there instead of writing it down here.
 
 ## Dependencies
 
@@ -19,13 +31,11 @@ Read `README.md` first: it describes what the service does, how it is built and 
 
 ## Before you call a change done
 
-Run all of these and fix what they report:
+Run this and fix what it reports at the cause. Do not loosen a check to get it green:
 
 ```sh
-pnpm lint        # Biome: formatting and lint (pnpm format fixes what can be fixed)
-pnpm typecheck
-pnpm test
-pnpm build
+aqua install   # once: actionlint, shellcheck, zizmor and cccc at pinned versions
+pnpm verify    # Biome, workflow lint, complexity, types, tests, build, audit
 ```
 
 Then **do a security review of the change** before reporting it as finished. This service stores
@@ -51,6 +61,13 @@ Say in your report what you checked and what you found, including anything you c
 ## Conventions
 
 - Documentation, comments and UI text are in English.
+- Write no comment by default. A comment only states a constraint the code cannot show (a platform
+  or protocol rule, a security reason). Before writing one, try a better name, a named constant, a
+  type, or a test. Never leave temporary comments ("TODO", "FIXME", "for now", "temporary",
+  "workaround") or commented-out code, and do not add type-checker suppressions
+  (`@ts-ignore`, `@ts-nocheck`, or `@ts-expect-error` without a reason). No tool checks this; the
+  reviewer does.
+- Functions stay at cognitive and cyclomatic complexity 15 or less (`cccc.toml`).
 - CSS is written as CSS Modules next to the component; `src/web/global.css` only holds design tokens
   and element defaults.
 - Add tests with the change. Tests of the Worker run inside the Workers runtime (`test/*.test.ts`);

@@ -1,0 +1,29 @@
+# Decisions
+
+Two kinds of records, both numbered and never renumbered:
+
+- **Design docs** (`docs/design/`): what to build and why, written before the code. They name the
+  features (rows in `spec/features.ts`) and the states (`spec/*.ts` models) the change adds or
+  changes, what is out of scope, the security and cost impact, and how it will be verified.
+- **ADRs** (`docs/adr/`): one architectural decision each, with the options that were rejected.
+
+Every record ends with the checks that enforce it. A decision that no lint, type, test or model
+holds the code to is a wish: say so under `Not enforceable:` with the reason, and prefer finding a
+check. `test/node/docs.test.mjs` fails when a record misses a section, names a file that does not
+exist, or is missing from the index below.
+
+Copy `design/0000-template.md` or `adr/0000-template.md` to start one. To change a decision, write a
+new record and set the old one's status to `Superseded by NNNN`.
+
+## Design docs
+
+None yet.
+
+## ADRs
+
+- [0001. Record decisions and the checks that enforce them](adr/0001-record-decisions.md)
+- [0002. Run entirely in the user's Cloudflare account](adr/0002-cloudflare-only.md)
+- [0003. People sign in through an identity provider; programs get scoped tokens](adr/0003-sign-in-and-tokens.md)
+- [0004. Serve uploaded Storybooks sandboxed behind capability links](adr/0004-sandboxed-storybooks.md)
+- [0005. Model state machines and the feature map in TypeScript](adr/0005-models-in-typescript.md)
+- [0006. Prefer deterministic checks to review and comments](adr/0006-deterministic-checks.md)
