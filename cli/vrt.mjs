@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Uploads a built Storybook to a vrt-service deployment. No dependencies; needs Node.js 20+.
+// No dependencies. Requires Node.js 20+.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -38,7 +38,6 @@ function git(...args) {
   }
 }
 
-/** Branch, commit and pull request of the code being tested. */
 function detectGit() {
   const env = process.env;
   let event = {};
@@ -66,7 +65,7 @@ async function listFiles(dir) {
   return out;
 }
 
-async function main() {
+async function readOptions() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
@@ -96,65 +95,123 @@ async function main() {
   if (!(await stat(dir).catch(() => null))?.isDirectory()) {
     fail(`"${dir}" is not a directory. Build your Storybook first (storybook build).`);
   }
+  return {
+    url,
+    token,
+    dir,
+    wait: !values["no-wait"],
+    exitZeroOnChanges: Boolean(values["exit-zero-on-changes"]),
+    meta: buildMeta(values),
+  };
+}
 
+function buildMeta(values) {
   const detected = detectGit();
   const branch = values.branch || detected.branch;
   const commit = values.commit || detected.commit;
   if (!branch || !commit) fail("Could not detect the branch and commit. Pass --branch and --commit.");
-  const viewports = values.viewports ? values.viewports.split(",").map((v) => Number(v.trim())) : undefined;
-
-  const headers = { authorization: `Bearer ${token}` };
-  if (process.env.CF_ACCESS_CLIENT_ID && process.env.CF_ACCESS_CLIENT_SECRET) {
-    headers["CF-Access-Client-Id"] = process.env.CF_ACCESS_CLIENT_ID;
-    headers["CF-Access-Client-Secret"] = process.env.CF_ACCESS_CLIENT_SECRET;
-  }
-  const call = async (method, path, body, raw = false) => {
-    let lastError;
-    for (let attempt = 0; attempt < 4; attempt++) {
-      if (attempt > 0) await new Promise((r) => setTimeout(r, 500 * 2 ** attempt));
-      try {
-        const res = await fetch(`${url}/api/ci${path}`, {
-          method,
-          headers: raw || !body ? headers : { ...headers, "content-type": "application/json" },
-          body: raw ? body : body ? JSON.stringify(body) : undefined,
-        });
-        const text = await res.text();
-        let data;
-        try {
-          data = JSON.parse(text);
-        } catch {
-          data = { error: `Unexpected response (HTTP ${res.status}). Is ${url} a vrt-service deployment?` };
-        }
-        if (res.ok) return data;
-        lastError = new Error(data.error || `HTTP ${res.status}`);
-        if (res.status < 500 && res.status !== 429) break;
-      } catch (err) {
-        lastError = err;
-      }
-    }
-    throw lastError;
-  };
-
-  const paths = await listFiles(dir);
-  const files = [];
-  const byHash = new Map();
-  for (const path of paths) {
-    const bytes = await readFile(path);
-    const hash = createHash("sha256").update(bytes).digest("hex");
-    files.push({ path: relative(dir, path).split(sep).join("/"), hash, size: bytes.length });
-    byHash.set(hash, path);
-  }
-  console.log(`Found ${files.length} files in ${dir}`);
-
-  const build = await call("POST", "/builds", {
+  return {
     branch,
     commit,
     message: detected.message,
     pr: values.pr ? Number(values.pr) : detected.pr,
     baseBranch: values["base-branch"] || detected.baseBranch,
-    viewports,
-    files,
-  });
+    viewports: values.viewports ? values.viewports.split(",").map((v) => Number(v.trim())) : undefined,
+  };
+}
+
+function requestHeaders(token) {
+  const headers = { authorization: `Bearer ${token}` };
+  if (process.env.CF_ACCESS_CLIENT_ID && process.env.CF_ACCESS_CLIENT_SECRET) {
+    headers["CF-Access-Client-Id"] = process.env.CF_ACCESS_CLIENT_ID;
+    headers["CF-Access-Client-Secret"] = process.env.CF_ACCESS_CLIENT_SECRET;
+  }
+  return headers;
+}
+
+async function attempt(url, path, init) {
+  try {
+    const res = await fetch(`${url}/api/ci${path}`, init);
+    const text = await res.text();
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = { error: `Unexpected response (HTTP ${res.status}). Is ${url} a vrt-service deployment?` };
+    }
+    if (res.ok) return { data };
+    return {
+      error: new Error(data.error || `HTTP ${res.status}`),
+      retry: res.status >= 500 || res.status === 429,
+    };
+  } catch (error) {
+    return { error, retry: true };
+  }
+}
+
+function createClient(url, token) {
+  const headers = requestHeaders(token);
+  return async (method, path, body, raw = false) => {
+    const init = { method, headers, body };
+    if (!raw && body !== undefined) {
+      init.headers = { ...headers, "content-type": "application/json" };
+      init.body = JSON.stringify(body);
+    }
+    let last = await attempt(url, path, init);
+    for (let n = 1; n < 4 && last.retry; n++) {
+      await new Promise((r) => setTimeout(r, 500 * 2 ** n));
+      last = await attempt(url, path, init);
+    }
+    if (last.error) throw last.error;
+    return last.data;
+  };
+}
+
+async function describeFiles(dir) {
+  const files = [];
+  const byHash = new Map();
+  for (const path of await listFiles(dir)) {
+    const bytes = await readFile(path);
+    const hash = createHash("sha256").update(bytes).digest("hex");
+    files.push({ path: relative(dir, path).split(sep).join("/"), hash, size: bytes.length });
+    byHash.set(hash, path);
+  }
+  return { files, byHash };
+}
+
+async function waitForResult(call, build, exitZeroOnChanges) {
+  const started = Date.now();
+  let last = "";
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 3000));
+    const state = await call("GET", `/builds/${build.id}`);
+    if (state.status !== last) console.log(`Status: ${state.status}`);
+    last = state.status;
+    if (!["uploading", "capturing", "comparing"].includes(state.status))
+      return report(state, exitZeroOnChanges);
+    if (Date.now() - started > 30 * 60_000) fail("Timed out after 30 minutes waiting for the build.");
+  }
+}
+
+function report(state, exitZeroOnChanges) {
+  const c = state.counts;
+  console.log(
+    `${c.total} snapshots: ${c.changed} changed, ${c.new} new, ${c.removed} removed, ${c.error} errors`,
+  );
+  if (state.status === "failed") fail(state.error || "The build failed.");
+  if (state.status === "passed" || state.status === "accepted") return;
+  console.log(`Changes need review: ${state.url}`);
+  process.exit(exitZeroOnChanges ? 0 : 1);
+}
+
+async function main() {
+  const options = await readOptions();
+  const call = createClient(options.url, options.token);
+
+  const { files, byHash } = await describeFiles(options.dir);
+  console.log(`Found ${files.length} files in ${options.dir}`);
+
+  const build = await call("POST", "/builds", { ...options.meta, files });
   console.log(`Build #${build.number}: uploading ${build.missing.length} new files`);
 
   const queue = [...build.missing];
@@ -167,27 +224,7 @@ async function main() {
   );
   await call("POST", `/builds/${build.id}/finalize`);
   console.log(`Review: ${build.url}`);
-  if (values["no-wait"]) return;
-
-  const started = Date.now();
-  let last = "";
-  for (;;) {
-    await new Promise((r) => setTimeout(r, 3000));
-    const state = await call("GET", `/builds/${build.id}`);
-    if (state.status !== last) console.log(`Status: ${state.status}`);
-    last = state.status;
-    if (!["uploading", "capturing", "comparing"].includes(state.status)) {
-      const c = state.counts;
-      console.log(
-        `${c.total} snapshots: ${c.changed} changed, ${c.new} new, ${c.removed} removed, ${c.error} errors`,
-      );
-      if (state.status === "failed") fail(state.error || "The build failed.");
-      if (state.status === "passed" || state.status === "accepted") return;
-      console.log(`Changes need review: ${state.url}`);
-      process.exit(values["exit-zero-on-changes"] ? 0 : 1);
-    }
-    if (Date.now() - started > 30 * 60_000) fail("Timed out after 30 minutes waiting for the build.");
-  }
+  if (options.wait) await waitForResult(call, build, options.exitZeroOnChanges);
 }
 
 main().catch((err) => fail(err?.message || String(err)));

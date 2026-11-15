@@ -1,4 +1,3 @@
-// Runs the real CLI as a child process against the Worker, served over a local HTTP port.
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -49,7 +48,6 @@ beforeEach(async () => {
   token = await createProject(t, cookie);
 });
 
-/** Write a Storybook build to disk and return its directory. */
 async function writeStorybook(name, files) {
   const root = join(dir, name);
   await rm(root, { recursive: true, force: true });
@@ -60,13 +58,12 @@ async function writeStorybook(name, files) {
   return root;
 }
 
-/** Run `vrt <args>` and resolve with its exit code and output. */
 function vrt(args, env = {}) {
   return new Promise((resolve) => {
     execFile(
       process.execPath,
       ["cli/vrt.mjs", ...args],
-      // A clean environment: nothing from the machine or the CI running these tests leaks in.
+      // execFile replaces the environment, so the runner's VRT_* and GITHUB_* stay out.
       { env: { PATH: process.env.PATH, ...env } },
       (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr }),
     );
@@ -115,7 +112,7 @@ describe("vrt upload", () => {
         status: "capturing",
       }),
     ]);
-    expect(t.created).toHaveLength(1);
+    expect(t.startedWorkflows).toHaveLength(1);
   });
 
   it("uploads only the files that changed since the last build", async () => {
@@ -128,7 +125,7 @@ describe("vrt upload", () => {
     expect(result.stdout).toContain("Build #2: uploading 1 new files");
   });
 
-  it("reads the deployment, the token and the commit from the environment in GitHub Actions", async () => {
+  it("reads the deployment, the token and the pull request head commit from the environment", async () => {
     const sb = await writeStorybook("three", storybook({ "a--a": {} }));
     const event = join(dir, "event.json");
     await writeFile(
@@ -152,7 +149,6 @@ describe("vrt upload", () => {
     });
 
     expect(result.code).toBe(0);
-    // The status has to land on the head commit of the pull request, not on the merge commit.
     expect(await builds()).toEqual([
       expect.objectContaining({
         branch: "feature",

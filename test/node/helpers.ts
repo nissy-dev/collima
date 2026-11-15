@@ -8,10 +8,7 @@ import { makeTestEnv, type TestEnv } from "../harness";
 
 export * from "../harness";
 
-/**
- * The Worker served from Node, on local D1 and R2. Only for tests that have to run in Node;
- * everything else runs inside the Workers runtime (see ../helpers.ts).
- */
+// Node only. Worker tests use the runtime bindings from test/helpers.ts.
 export async function createTestEnv(): Promise<TestEnv> {
   const proxy = await getPlatformProxy<Pick<Env, "DB" | "BUCKET">>({
     configPath: "test/node/wrangler.jsonc",
