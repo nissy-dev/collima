@@ -1,0 +1,15 @@
+.form {
+  display: flex;
+  gap: 12px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  margin: 16px 0 24px;
+}
+
+.field {
+  flex: 1 1 180px;
+}
+
+.error {
+  flex-basis: 100%;
+}

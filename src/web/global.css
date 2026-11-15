@@ -1,0 +1,89 @@
+/* Design tokens and element defaults only. Everything else lives in CSS Modules next to its
+   component.
+
+   The idea is a light table: screenshots sit on neutral grey so their edges are always visible,
+   and magenta is reserved for one thing only — pixels that changed. */
+:root {
+  --table: #e4e6e9;
+  --paper: #ffffff;
+  --ink: #171a1f;
+  --ink-soft: #5b626c;
+  --line: #cfd3d8;
+  --diff: #e01aa8;
+  --accept: #177245;
+  --reject: #b8322a;
+  --wait: #8a5a00;
+  --focus: #1f5fd1;
+  --radius: 6px;
+  font-family: "Avenir Next", "Segoe UI", "Helvetica Neue", "Hiragino Sans", sans-serif;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--ink);
+  background: var(--table);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --table: #24272b;
+    --paper: #17191c;
+    --ink: #eceef1;
+    --ink-soft: #a3aab4;
+    --line: #3a3f46;
+    --accept: #4cc38a;
+    --reject: #f0776d;
+    --wait: #e2b04a;
+    --focus: #7aa7ff;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+a {
+  color: inherit;
+}
+
+h1 {
+  font-size: 1.6rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin: 0 0 4px;
+}
+
+p {
+  margin: 0 0 12px;
+  max-width: 70ch;
+}
+
+code,
+pre {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.87rem;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+label {
+  display: block;
+  font-size: 0.87rem;
+  font-weight: 500;
+  margin-bottom: 4px;
+}
+
+input:not([type="range"]) {
+  font: inherit;
+  color: var(--ink);
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--paper);
+}

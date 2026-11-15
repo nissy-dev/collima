@@ -1,0 +1,154 @@
+import { useCallback, useMemo, useState } from "react";
+import { Link } from "wouter";
+import { api, type BuildDetail, inProgress, type Snapshot, timeAgo, useResource } from "../api";
+import { Button, ButtonLink } from "../components/Button";
+import { SnapshotChip, StatusChip } from "../components/Chip";
+import { ErrorNote } from "../components/ErrorNote";
+import { Crumbs, Page, PageHead } from "../components/Page";
+import { Row, RowMain, Rows, Thumb } from "../components/Rows";
+import { Tabs } from "../components/Tabs";
+import { Lede, Muted } from "../components/Text";
+import { type Review, Viewer } from "../components/Viewer";
+import styles from "./BuildPage.module.css";
+
+type Filter = "review" | "changed" | "new" | "removed" | "error" | "unchanged";
+
+const FILTERS: { key: Filter; label: string; match: (s: Snapshot) => boolean }[] = [
+  {
+    key: "review",
+    label: "To review",
+    match: (s) => (s.status === "changed" || s.status === "new") && !s.review,
+  },
+  { key: "changed", label: "Changed", match: (s) => s.status === "changed" },
+  { key: "new", label: "New", match: (s) => s.status === "new" },
+  { key: "removed", label: "Removed", match: (s) => s.status === "removed" },
+  { key: "error", label: "Errors", match: (s) => s.status === "error" },
+  { key: "unchanged", label: "Unchanged", match: (s) => s.status === "unchanged" },
+];
+
+export function BuildPage({ id }: { id: string }) {
+  const { data, error, reload } = useResource<BuildDetail>(`/api/builds/${id}`, (d) =>
+    inProgress(d.build.status),
+  );
+  const [filter, setFilter] = useState<Filter | null>(null);
+  const [openId, setOpenId] = useState<number | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const snapshots = data?.snapshots ?? [];
+  const tabs = useMemo(
+    () => FILTERS.map((f) => ({ ...f, count: snapshots.filter(f.match).length })).filter((f) => f.count > 0),
+    [snapshots],
+  );
+  const active = tabs.find((f) => f.key === filter) ?? tabs[0];
+  const visible = useMemo(() => (active ? snapshots.filter(active.match) : []), [snapshots, active]);
+
+  const review = useCallback(
+    async (snapshotIds: number[] | undefined, value: Review) => {
+      setActionError(null);
+      try {
+        await api(`/api/builds/${id}/review`, { method: "POST", body: { snapshotIds, review: value } });
+        await reload();
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : "The review was not saved.");
+      }
+    },
+    [id, reload],
+  );
+
+  if (error) {
+    return (
+      <Page>
+        <ErrorNote>{error.message}</ErrorNote>
+      </Page>
+    );
+  }
+  if (!data) return null;
+  const { build, project, counts, baseline } = data;
+  const running = inProgress(build.status);
+  const done = snapshots.filter((s) => s.status !== "queued").length;
+  const reviewable = ["pending", "accepted", "rejected"].includes(build.status);
+  const open = openId === null ? null : (snapshots.find((s) => s.id === openId) ?? null);
+  const imageUrl = (hash: string) => `/img/${project.id}/${hash}`;
+  const thumbUrl = (hash: string | null) => (hash ? imageUrl(hash) : null);
+
+  return (
+    <Page>
+      <Crumbs
+        items={[
+          { href: "/", label: "Projects" },
+          { href: `/projects/${project.id}`, label: project.name },
+        ]}
+      />
+      <PageHead
+        title={`Build #${build.number}`}
+        status={<StatusChip status={build.status} />}
+        detail={
+          <Muted as="p">
+            {build.branch} at {build.commit.slice(0, 7)}, {timeAgo(build.createdAt)}.{" "}
+            {baseline ? (
+              <>
+                Compared with <Link href={`/builds/${baseline.id}`}>build #{baseline.number}</Link> on{" "}
+                {baseline.branch}.
+              </>
+            ) : running ? null : (
+              "No earlier build to compare with, so every story is new."
+            )}
+          </Muted>
+        }
+        actions={
+          <>
+            <ButtonLink href={data.storybookUrl} target="_blank" rel="noreferrer">
+              Open Storybook
+            </ButtonLink>
+            {reviewable && counts.unreviewed > 0 && (
+              <Button variant="accept" onClick={() => review(undefined, "accepted")}>
+                Accept all {counts.unreviewed} remaining
+              </Button>
+            )}
+          </>
+        }
+      />
+
+      {build.error && <ErrorNote>{build.error}</ErrorNote>}
+      {actionError && <ErrorNote>{actionError}</ErrorNote>}
+
+      {running && (
+        <div className={styles.progress} role="status">
+          <progress className={styles.bar} value={done} max={snapshots.length || 1} />
+          <Muted>
+            {snapshots.length
+              ? `Captured ${done} of ${snapshots.length} snapshots`
+              : "Reading the Storybook…"}
+          </Muted>
+        </div>
+      )}
+
+      {!running && build.status === "passed" && <Lede>All {counts.total} snapshots match the baseline.</Lede>}
+
+      <Tabs tabs={tabs} active={active?.key} onSelect={setFilter} />
+
+      <Rows>
+        {visible.map((s) => (
+          <Row key={s.id} onClick={() => setOpenId(s.id)}>
+            <Thumb src={thumbUrl(s.image ?? s.baseline)} />
+            <RowMain title={s.name} detail={s.title} />
+            <Muted numeric>{s.viewport}px</Muted>
+            <SnapshotChip snapshot={s} />
+          </Row>
+        ))}
+      </Rows>
+
+      {open && (
+        <Viewer
+          snapshot={open}
+          list={visible.some((s) => s.id === open.id) ? visible : snapshots}
+          imageUrl={imageUrl}
+          canReview={reviewable}
+          onNavigate={setOpenId}
+          onClose={() => setOpenId(null)}
+          onReview={(value) => review([open.id], value)}
+        />
+      )}
+    </Page>
+  );
+}

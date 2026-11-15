@@ -1,0 +1,11 @@
+.progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 16px 0;
+}
+
+.bar {
+  width: 240px;
+  accent-color: var(--ink);
+}

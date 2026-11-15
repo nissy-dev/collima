@@ -1,0 +1,52 @@
+import { Link, Route, Switch } from "wouter";
+import styles from "./App.module.css";
+import { api, type Me, useResource } from "./api";
+import { Button } from "./components/Button";
+import { Page } from "./components/Page";
+import { Muted } from "./components/Text";
+import { BuildPage } from "./pages/BuildPage";
+import { LoginPage } from "./pages/LoginPage";
+import { ProjectPage } from "./pages/ProjectPage";
+import { ProjectsPage } from "./pages/ProjectsPage";
+import { TokensPage } from "./pages/TokensPage";
+
+export function App() {
+  const { data: me, reload } = useResource<Me>("/api/me");
+  if (!me) return null;
+  if (!me.identity) return <LoginPage me={me} onDone={reload} />;
+
+  const signOut = async () => {
+    await api("/api/auth/logout", { method: "POST" });
+    reload();
+  };
+
+  return (
+    <>
+      <header className={styles.topbar}>
+        <Link href="/" className={styles.brand}>
+          Visual tests
+        </Link>
+        <span className={styles.spacer} />
+        <Link href="/tokens">MCP tokens</Link>
+        <Muted>{me.identity.name}</Muted>
+        {me.identity.provider !== "access" && (
+          <Button variant="quiet" onClick={signOut}>
+            Sign out
+          </Button>
+        )}
+      </header>
+      <Switch>
+        <Route path="/" component={ProjectsPage} />
+        <Route path="/projects/:id">{(p) => <ProjectPage id={p.id} />}</Route>
+        <Route path="/builds/:id">{(p) => <BuildPage id={p.id} />}</Route>
+        <Route path="/tokens" component={TokensPage} />
+        <Route>
+          <Page>
+            <h1>Page not found</h1>
+            <Link href="/">Go to projects</Link>
+          </Page>
+        </Route>
+      </Switch>
+    </>
+  );
+}

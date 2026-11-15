@@ -1,0 +1,17 @@
+.muted {
+  color: var(--ink-soft);
+}
+
+.numeric {
+  font-variant-numeric: tabular-nums;
+}
+
+.lede {
+  font-size: 1.1rem;
+  margin: 24px 0;
+}
+
+.small {
+  margin-top: 24px;
+  font-size: 0.9rem;
+}

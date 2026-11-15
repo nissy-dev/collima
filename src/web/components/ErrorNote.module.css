@@ -1,0 +1,9 @@
+.note {
+  border-left: 3px solid var(--reject);
+  background: var(--paper);
+  padding: 10px 14px;
+  margin: 12px 0;
+  border-radius: 0 var(--radius) var(--radius) 0;
+  max-width: none;
+  overflow-wrap: anywhere;
+}
