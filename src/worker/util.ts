@@ -22,7 +22,7 @@ export async function hmacHex(secret: string, message: string): Promise<string> 
   return toHex(await crypto.subtle.sign("HMAC", key, encoder.encode(message)));
 }
 
-/** Constant-time comparison of two strings (compares digests so length does not leak). */
+/** Constant-time: hashes both sides so length does not leak. */
 export async function safeEqual(a: string, b: string): Promise<boolean> {
   const [x, y] = await Promise.all([sha256Hex(a), sha256Hex(b)]);
   let diff = 0;

@@ -1,6 +1,3 @@
-// The other tests drive the pipeline themselves. These let the Workflows engine do it, started
-// by the API the way it is in production, to cover what only the engine checks: that the
-// workflow is registered, that step names are unique and that step results can be persisted.
 import { introspectWorkflowInstance } from "cloudflare:test";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { fake, installFakeCapture } from "./fake-capture";
@@ -34,7 +31,6 @@ beforeEach(async () => {
   token = await createProject(t, cookie);
 });
 
-/** Upload a Storybook and wait until the engine has run its workflow to the end. */
 async function buildWithEngine(files: Files, branch: string): Promise<string> {
   let instance: Awaited<ReturnType<typeof introspectWorkflowInstance>> | undefined;
   try {

@@ -1,14 +1,10 @@
-// A stand-in for the browser in pipeline tests: each story "renders" the PNG (or the failure)
-// the test registered for it.
 import { browserDriver } from "../src/worker/capture";
 
 type Render = Uint8Array | { error: string; retryable?: boolean };
 
 export const fake = {
   renders: new Map<string, Render>(),
-  /** Every capture attempt, as `storyId@viewport`. */
   calls: [] as string[],
-  /** Stories whose next attempt times out once. */
   failOnce: new Set<string>(),
   browsers: 0,
   reset() {
@@ -39,7 +35,6 @@ const driver = {
   },
 };
 
-/** Make the pipeline use the fake browser from now on. Call it once, at the top of a test file. */
 export function installFakeCapture(): void {
   Object.assign(browserDriver, driver);
 }

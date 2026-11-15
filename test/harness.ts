@@ -5,7 +5,6 @@ import worker from "../src/worker/index";
 import { sha256Hex } from "../src/worker/util";
 import { runCapture } from "../src/worker/workflow";
 
-/** Who `login` signs in as unless told otherwise. */
 export const REVIEWER: Identity = { sub: "github:reviewer", name: "reviewer", provider: "github" };
 export const ORIGIN = "https://vrt.test";
 
@@ -14,42 +13,28 @@ export type Json = any;
 
 export interface TestEnv {
   env: Env;
-  /** Build ids for which a capture workflow was started / terminated. */
-  created: string[];
-  terminated: string[];
-  /** Called when a workflow is created; set it to run the pipeline right away. */
+  startedWorkflows: string[];
+  terminatedWorkflows: string[];
   onWorkflowCreate: ((buildId: string) => Promise<void>) | null;
-  /** An execution context to hand to the Worker. */
   createContext(): unknown;
-  /** Empty the database and restore the default configuration. */
   reset(): Promise<void>;
   dispose(): Promise<void>;
 }
 
 export interface TestEnvOptions {
-  /**
-   * Keep the Workflows binding of `bindings`, so that finalizing a build starts a real workflow.
-   * By default the binding only records what was started, and tests run the workflow themselves
-   * with `runWorkflow`, which lets them change the configuration per test.
-   */
   realWorkflows?: boolean;
-  /** The runtime's own execution context, where there is one. */
   createContext?: () => unknown;
   dispose?: () => Promise<void>;
 }
 
-/**
- * A Worker environment for tests on top of `bindings`, which must provide a D1 database with
- * the migrations applied and an R2 bucket. See `createTestEnv` in helpers.ts.
- */
 export async function makeTestEnv(
   bindings: Pick<Env, "DB" | "BUCKET"> & Record<string, unknown>,
   options: TestEnvOptions = {},
 ): Promise<TestEnv> {
   const t: TestEnv = {
     env: {} as Env,
-    created: [],
-    terminated: [],
+    startedWorkflows: [],
+    terminatedWorkflows: [],
     onWorkflowCreate: null,
     async reset() {
       await bindings.DB.batch(
@@ -57,8 +42,8 @@ export async function makeTestEnv(
           bindings.DB.prepare(`DELETE FROM ${table}`),
         ),
       );
-      t.created.length = 0;
-      t.terminated.length = 0;
+      t.startedWorkflows.length = 0;
+      t.terminatedWorkflows.length = 0;
       t.onWorkflowCreate = null;
       for (const key of Object.keys(t.env)) delete (t.env as unknown as Record<string, unknown>)[key];
       Object.assign(t.env, bindings, { BROWSER: {}, PUBLIC_URL: "", DEV_USER: "" });
@@ -66,11 +51,11 @@ export async function makeTestEnv(
       Object.assign(t.env, {
         CAPTURE_WORKFLOW: {
           async create({ id }: { id: string }) {
-            t.created.push(id);
+            t.startedWorkflows.push(id);
             await t.onWorkflowCreate?.(id);
           },
           async get(id: string) {
-            return { terminate: async () => void t.terminated.push(id) };
+            return { terminate: async () => void t.terminatedWorkflows.push(id) };
           },
         },
       });
@@ -86,18 +71,13 @@ const fetchWorker = worker.fetch as unknown as (req: Request, env: Env, ctx: unk
 
 export interface CallInit {
   method?: string;
-  /** Sent as JSON. */
   body?: unknown;
-  /** Sent as is. */
   raw?: BodyInit;
-  /** Session cookie from `login`. */
   cookie?: string;
-  /** Upload token or MCP token, sent as a bearer token. */
   token?: string;
   headers?: Record<string, string>;
 }
 
-/** Send a request to the Worker. */
 export function call(t: TestEnv, path: string, init: CallInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   if (init.cookie) headers.set("cookie", init.cookie);
@@ -112,7 +92,6 @@ export function call(t: TestEnv, path: string, init: CallInit = {}): Promise<Res
   return fetchWorker(request, t.env, t.createContext());
 }
 
-/** The `name=value` of a cookie set by a response, or undefined. */
 export function cookieFrom(res: Response, name: string): string | undefined {
   return res.headers
     .getSetCookie()
@@ -120,15 +99,10 @@ export function cookieFrom(res: Response, name: string): string | undefined {
     .find((c) => c.startsWith(`${name}=`) && c !== `${name}=`);
 }
 
-/**
- * The session cookie of a signed-in user. People sign in through GitHub or Cloudflare Access
- * (see auth.test.ts); this hands out the session they end up with.
- */
 export async function login(t: TestEnv, identity: Identity = REVIEWER): Promise<string> {
   return `${SESSION_COOKIE}=${await signSession(t.env, identity)}`;
 }
 
-/** Create an MCP token and return it. */
 export async function createMcpToken(
   t: TestEnv,
   cookie: string,
@@ -143,7 +117,6 @@ export async function createMcpToken(
   return ((await res.json()) as { token: string }).token;
 }
 
-/** Create a project and return its upload token. */
 export async function createProject(
   t: TestEnv,
   cookie: string,
@@ -164,7 +137,6 @@ interface Story {
   tags?: string[];
 }
 
-/** The files of a minimal Storybook build with the given stories (`component--story` ids). */
 export function storybook(stories: Record<string, Story>, extra: Files = {}): Files {
   const entries = Object.fromEntries(
     Object.entries(stories).map(([id, s]) => [
@@ -203,13 +175,11 @@ export interface BuildMeta {
   viewports?: number[];
 }
 
-/** What the CLI does: declare the files, upload the missing ones, finalize. */
 export async function upload(
   t: TestEnv,
   token: string,
   files: Files,
   meta: BuildMeta,
-  /** Runs once the build id is known, before the workflow is started. */
   beforeFinalize?: (buildId: string) => Promise<void>,
 ) {
   const described = await describeFiles(files);
@@ -239,10 +209,6 @@ export async function upload(
   return build;
 }
 
-/**
- * Run the capture workflow of a build to completion, the way the Workflows engine would but
- * without retries. Returns the names of the steps that ran.
- */
 export async function runWorkflow(t: TestEnv, buildId: string): Promise<string[]> {
   const steps: string[] = [];
   const step = {
@@ -255,21 +221,18 @@ export async function runWorkflow(t: TestEnv, buildId: string): Promise<string[]
   return steps;
 }
 
-/** Upload a Storybook and run its workflow. Returns the build id. */
 export async function build(t: TestEnv, token: string, files: Files, meta: BuildMeta): Promise<string> {
   const { id } = await upload(t, token, files, meta);
   await runWorkflow(t, id);
   return id;
 }
 
-/** The build as the review UI sees it. */
 export async function detail(t: TestEnv, cookie: string, buildId: string): Promise<Json> {
   const res = await call(t, `/api/builds/${buildId}`, { cookie });
   if (!res.ok) throw new Error(`Could not load build: ${await res.text()}`);
   return res.json();
 }
 
-/** A PNG filled with one colour. */
 export function solid(width: number, height: number, rgb: [number, number, number]): Uint8Array {
   const data = new Uint8Array(width * height * 4);
   for (let i = 0; i < width * height; i++) data.set([...rgb, 255], i * 4);

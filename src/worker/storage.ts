@@ -2,7 +2,7 @@ import type { Env } from "./env";
 import { signingKey } from "./secret";
 import { hmacHex } from "./util";
 
-/** path -> sha256 of every file in an uploaded Storybook build. */
+/** Storybook path to its sha256. */
 export type Manifest = Record<string, string>;
 
 export const keys = {
@@ -25,14 +25,7 @@ export async function getManifest(env: Env, buildId: string): Promise<Manifest |
   return manifest;
 }
 
-/**
- * Two capability tokens guard the hosted Storybook of a build:
- * - `view` is handed to signed-in reviewers.
- * - `capture` is used by the screenshot browser, so that captures can be told apart from views.
- *
- * Neither is a secret from the uploaded Storybook itself (a page can read its own URL), which is
- * why both only ever give access to sandboxed responses.
- */
+/** A page can read its own URL, so this only grants sandboxed responses. */
 export async function storybookToken(env: Env, buildId: string, kind: "view" | "capture"): Promise<string> {
   return (await hmacHex(await signingKey(env), `storybook:${kind}:${buildId}`)).slice(0, 40);
 }

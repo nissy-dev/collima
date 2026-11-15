@@ -1,13 +1,5 @@
-// Scripts executed inside the Storybook page by the capture browser.
-//
-// They are kept as source strings on purpose: functions passed to `page.evaluate` are
-// serialised with `toString()`, and the Worker bundler injects helpers (e.g. `__name`) that
-// do not exist in the page. Each script is an expression that evaluates to a primitive.
+// Source strings, each an expression: toString() would include bundler helpers (e.g. __name) the page lacks.
 
-/**
- * Installed before any page script. Subscribes to Storybook's channel as soon as it exists and
- * records the outcome of the story render in `window.__vrt`.
- */
 export const INSTALL_RENDER_WATCHER = `(() => {
   window.__vrt = "";
   const timer = setInterval(() => {
@@ -26,7 +18,6 @@ export const INSTALL_RENDER_WATCHER = `(() => {
   }, 5);
 })()`;
 
-/** Polled until it evaluates to a non-empty string: "ok" or "error:<message>". */
 export const RENDER_STATE = `(() => {
   if (window.__vrt) return window.__vrt;
   const cls = document.body && document.body.classList;
@@ -40,16 +31,12 @@ export const RENDER_STATE = `(() => {
   return "";
 })()`;
 
-/** Fallback when channel events never arrive (very old Storybook): is the story at least visible? */
+/** Old Storybook never emits the channel events. */
 export const LOOKS_RENDERED = `(() => {
   const cls = document.body && document.body.classList;
   return Boolean(cls && cls.contains("sb-show-main") && !cls.contains("sb-show-preparing-story"));
 })()`;
 
-/**
- * Freeze everything that makes screenshots flaky, then wait for fonts, images and a paint.
- * Evaluates to the height in CSS pixels that the screenshot should cover.
- */
 export const SETTLE = `(async () => {
   const style = document.createElement("style");
   style.textContent = "*, *::before, *::after {" +
@@ -67,18 +54,16 @@ export const SETTLE = `(async () => {
     }));
   const fonts = document.fonts ? document.fonts.ready : null;
   await Promise.race([Promise.all([fonts, ...images]), timeout]);
-  // Two frames so the frozen styles are painted; the timer covers a page that gets no frames.
+  // Two frames paint the frozen styles; the timer covers a page with no frames.
   await new Promise((resolve) => {
     requestAnimationFrame(() => requestAnimationFrame(resolve));
     setTimeout(resolve, 500);
   });
 
-  // Height to capture: the content height, so a small component is not lost in an empty
-  // viewport. Pages that scroll, or that stretch <html> to the viewport, keep their full height.
+  // A short page uses the content box; a scrolling or stretched page keeps scrollHeight.
   const doc = document.documentElement;
   let height = doc.scrollHeight > window.innerHeight ? doc.scrollHeight : doc.getBoundingClientRect().height;
-  // Fixed and absolutely positioned content (dialogs, popovers) does not stretch the document,
-  // so also take the lowest edge of anything that is actually painted.
+  // Fixed and absolute boxes do not increase scrollHeight.
   const elements = document.body.querySelectorAll("*");
   if (elements.length <= 5000) {
     for (const el of elements) {

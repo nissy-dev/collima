@@ -8,10 +8,9 @@ import { browserMsToday, limits, recordBrowserTime } from "./limits";
 import { getManifest, keys, storybookToken } from "./storage";
 import { now, sha256Hex } from "./util";
 
-/** Snapshots per workflow step. A step that fails is retried as a whole, so keep it modest. */
+/** A failed workflow step is retried as a whole. */
 export const CAPTURE_BATCH = 48;
 const COMPARE_BATCH = 20;
-/** Add this tag to a story (or its meta) to exclude it from visual tests. */
 export const SKIP_TAG = "vrt-skip";
 
 export async function getBuild(env: Env, buildId: string): Promise<BuildRow> {
@@ -36,7 +35,6 @@ interface IndexEntry {
   tags?: string[];
 }
 
-/** Read the Storybook index and queue one snapshot per story and viewport. */
 export async function planSnapshots(env: Env, buildId: string): Promise<number> {
   const build = await getBuild(env, buildId);
   const manifest = await getManifest(env, buildId);
@@ -81,11 +79,6 @@ export async function planSnapshots(env: Env, buildId: string): Promise<number> 
   return left?.n ?? 0;
 }
 
-/**
- * If an earlier build uploaded exactly the same Storybook with the same viewports, its
- * screenshots are this build's screenshots: copy them instead of paying for a second capture.
- * This is the common case for re-runs and for the default-branch build right after a merge.
- */
 async function reuseIdenticalBuild(env: Env, build: BuildRow): Promise<void> {
   if (!build.content_hash) return;
   const twin = await env.DB.prepare(
@@ -115,10 +108,38 @@ function pngSize(png: Uint8Array): { width: number; height: number } {
   return { width: view.getUint32(16), height: view.getUint32(20) };
 }
 
-/**
- * Capture the next batch of queued snapshots of one shard. Each shard is driven by its own
- * browser, so shards run in parallel. Safe to retry: finished rows are no longer queued.
- */
+async function storeCapture(
+  env: Env,
+  projectId: string,
+  snapshotId: number,
+  result: Awaited<ReturnType<typeof browserDriver.captureStory>>,
+): Promise<void> {
+  if (!result.ok) {
+    await env.DB.prepare("UPDATE snapshots SET status = 'error', error = ? WHERE id = ?")
+      .bind(result.error.slice(0, 1000), snapshotId)
+      .run();
+    return;
+  }
+  const hash = await sha256Hex(result.png);
+  const imageAlreadyStored = await env.DB.prepare(
+    `SELECT 1 FROM snapshots s JOIN builds b ON b.id = s.build_id
+     WHERE s.image_hash = ? AND b.project_id = ? LIMIT 1`,
+  )
+    .bind(hash, projectId)
+    .first();
+  if (!imageAlreadyStored) {
+    await env.BUCKET.put(keys.image(projectId, hash), result.png, {
+      httpMetadata: { contentType: "image/png" },
+    });
+  }
+  const { width, height } = pngSize(result.png);
+  await env.DB.prepare(
+    "UPDATE snapshots SET status = 'captured', image_hash = ?, width = ?, height = ? WHERE id = ?",
+  )
+    .bind(hash, width, height, snapshotId)
+    .run();
+}
+
 export async function captureBatch(
   env: Env,
   buildId: string,
@@ -126,7 +147,7 @@ export async function captureBatch(
   sessionId: string | null,
 ): Promise<{ remaining: number; sessionId: string | null }> {
   const build = await getBuild(env, buildId);
-  // A newer build of the same branch replaced this one: stop spending on it.
+  // No longer capturing, so do not spend. See spec/build-lifecycle.ts.
   if (build.status !== "capturing") throw new NonRetryableError(build.error ?? "The build was cancelled");
   const { pages, browserMinutesPerDay } = limits(env);
   const { results: rows } = await env.DB.prepare(
@@ -157,6 +178,7 @@ export async function captureBatch(
 
   const browser = await browserDriver.acquireBrowser(env, sessionId, limits(env).maxConcurrentBrowsers);
   const nextSessionId = browser.sessionId();
+  const closeBrokenBrowser = () => browser.close().catch(() => {});
   try {
     const queue = [...rows];
     const worker = async () => {
@@ -168,47 +190,21 @@ export async function captureBatch(
         return browserDriver.openCapturePage(browser, viewport, headers);
       };
       for (let row = queue.shift(); row; row = queue.shift()) {
-        // Rows arrive sorted by viewport, so a page is replaced only when the width changes.
         if (!page || pageViewport !== row.viewport) page = await freshPage(row.viewport);
         const target = { url: `${base}?id=${encodeURIComponent(row.story_id)}&viewMode=story` };
         let result = await browserDriver.captureStory(page, target);
-        if (!result.ok && result.retryable) {
-          // A timeout may come from load, or leave the page stuck: try once more on a fresh page.
+        const pageMayBeStuck = !result.ok && result.retryable;
+        if (pageMayBeStuck) {
           page = await freshPage(row.viewport);
           result = await browserDriver.captureStory(page, target);
         }
-        if (!result.ok) {
-          await env.DB.prepare("UPDATE snapshots SET status = 'error', error = ? WHERE id = ?")
-            .bind(result.error.slice(0, 1000), row.id)
-            .run();
-          continue;
-        }
-        const hash = await sha256Hex(result.png);
-        // Most snapshots are unchanged, so their image is already stored: skip the write.
-        const known = await env.DB.prepare(
-          `SELECT 1 FROM snapshots s JOIN builds b ON b.id = s.build_id
-           WHERE s.image_hash = ? AND b.project_id = ? LIMIT 1`,
-        )
-          .bind(hash, build.project_id)
-          .first();
-        if (!known) {
-          await env.BUCKET.put(keys.image(build.project_id, hash), result.png, {
-            httpMetadata: { contentType: "image/png" },
-          });
-        }
-        const { width, height } = pngSize(result.png);
-        await env.DB.prepare(
-          "UPDATE snapshots SET status = 'captured', image_hash = ?, width = ?, height = ? WHERE id = ?",
-        )
-          .bind(hash, width, height, row.id)
-          .run();
+        await storeCapture(env, build.project_id, row.id, result);
       }
       await (page as Page | null)?.close().catch(() => {});
     };
     await Promise.all(Array.from({ length: Math.min(pages, rows.length) }, worker));
   } catch (err) {
-    // Do not hand a possibly broken browser to the retry.
-    await browser.close().catch(() => {});
+    await closeBrokenBrowser();
     await recordBrowserTime(env, buildId, Date.now() - startedAt);
     throw err;
   }
@@ -223,25 +219,27 @@ export async function captureBatch(
   return { remaining: left?.n ?? 0, sessionId: nextSessionId };
 }
 
-/**
- * The baseline is the most recent earlier build, on this branch or on the base branch, whose
- * snapshots are all known-good (no changes, or every change accepted).
- */
 export async function chooseBaseline(env: Env, buildId: string): Promise<string | null> {
   const build = await getBuild(env, buildId);
-  if (build.status !== "capturing") throw new NonRetryableError(build.error ?? "The build was cancelled");
-  const baseline = await env.DB.prepare(
-    `SELECT id FROM builds
-     WHERE project_id = ? AND number < ? AND status IN ('passed', 'accepted')
-       AND branch IN (?, ?)
-     ORDER BY number DESC LIMIT 1`,
+  // One statement while still capturing, so a failed build cannot revive. See spec/build-lifecycle.ts.
+  const moved = await env.DB.prepare(
+    `UPDATE builds SET status = 'comparing', baseline_build_id = (
+       SELECT b.id FROM builds b
+       WHERE b.project_id = ?1 AND b.number < ?2 AND b.status IN ('passed', 'accepted')
+         AND b.branch IN (?3, ?4)
+       ORDER BY b.number DESC LIMIT 1
+     )
+     WHERE id = ?5 AND status = 'capturing'
+     RETURNING baseline_build_id`,
   )
-    .bind(build.project_id, build.number, build.branch, build.base_branch)
-    .first<{ id: string }>();
-  await env.DB.prepare("UPDATE builds SET status = 'comparing', baseline_build_id = ? WHERE id = ?")
-    .bind(baseline?.id ?? null, buildId)
-    .run();
-  return baseline?.id ?? null;
+    .bind(build.project_id, build.number, build.branch, build.base_branch, buildId)
+    .first<{ baseline_build_id: string | null }>();
+  if (!moved) throw await cancelled(env, buildId);
+  return moved.baseline_build_id;
+}
+
+async function cancelled(env: Env, buildId: string): Promise<NonRetryableError> {
+  return new NonRetryableError((await getBuild(env, buildId)).error ?? "The build was cancelled");
 }
 
 async function readImage(env: Env, projectId: string, hash: string): Promise<Uint8Array | null> {
@@ -249,9 +247,40 @@ async function readImage(env: Env, projectId: string, hash: string): Promise<Uin
   return obj ? new Uint8Array(await obj.arrayBuffer()) : null;
 }
 
-/** Compare the next batch of captured snapshots with the baseline. Returns how many are left. */
+interface Comparison {
+  status: "new" | "unchanged" | "changed";
+  baselineHash: string | null;
+  diffHash: string | null;
+  diffPixels: number | null;
+}
+
+async function compareSnapshot(
+  env: Env,
+  projectId: string,
+  imageHash: string,
+  baselineHash: string | null,
+): Promise<Comparison> {
+  const added: Comparison = { status: "new", baselineHash: null, diffHash: null, diffPixels: null };
+  if (!baselineHash) return added;
+  const unchanged: Comparison = { status: "unchanged", baselineHash, diffHash: null, diffPixels: 0 };
+  if (baselineHash === imageHash) return unchanged;
+  const [before, after] = await Promise.all([
+    readImage(env, projectId, baselineHash),
+    readImage(env, projectId, imageHash),
+  ]);
+  if (!before || !after) return added;
+  const diff = diffPng(before, after);
+  if (!diff.diffPng) return unchanged;
+  const diffHash = await sha256Hex(diff.diffPng);
+  await env.BUCKET.put(keys.image(projectId, diffHash), diff.diffPng, {
+    httpMetadata: { contentType: "image/png" },
+  });
+  return { status: "changed", baselineHash, diffHash, diffPixels: diff.diffPixels };
+}
+
 export async function compareBatch(env: Env, buildId: string): Promise<number> {
   const build = await getBuild(env, buildId);
+  if (build.status !== "comparing") throw await cancelled(env, buildId);
   const { results: rows } = await env.DB.prepare(
     "SELECT * FROM snapshots WHERE build_id = ? AND status = 'captured' ORDER BY id LIMIT ?",
   )
@@ -276,32 +305,8 @@ export async function compareBatch(env: Env, buildId: string): Promise<number> {
   );
   for (const row of rows) {
     const baselineHash = baselines.get(`${row.story_id}@${row.viewport}`) ?? null;
-    if (!baselineHash) {
-      await update.bind("new", null, null, null, row.id).run();
-      continue;
-    }
-    if (baselineHash === row.image_hash) {
-      await update.bind("unchanged", baselineHash, null, 0, row.id).run();
-      continue;
-    }
-    const [before, after] = await Promise.all([
-      readImage(env, build.project_id, baselineHash),
-      readImage(env, build.project_id, row.image_hash ?? ""),
-    ]);
-    if (!before || !after) {
-      await update.bind("new", null, null, null, row.id).run();
-      continue;
-    }
-    const diff = diffPng(before, after);
-    if (!diff.diffPng) {
-      await update.bind("unchanged", baselineHash, null, 0, row.id).run();
-      continue;
-    }
-    const diffHash = await sha256Hex(diff.diffPng);
-    await env.BUCKET.put(keys.image(build.project_id, diffHash), diff.diffPng, {
-      httpMetadata: { contentType: "image/png" },
-    });
-    await update.bind("changed", baselineHash, diffHash, diff.diffPixels, row.id).run();
+    const c = await compareSnapshot(env, build.project_id, row.image_hash ?? "", baselineHash);
+    await update.bind(c.status, c.baselineHash, c.diffHash, c.diffPixels, row.id).run();
   }
 
   const left = await env.DB.prepare(
@@ -312,7 +317,15 @@ export async function compareBatch(env: Env, buildId: string): Promise<number> {
   return left?.n ?? 0;
 }
 
-/** Record stories that disappeared, auto-accept on the default branch, and settle the status. */
+async function acceptChangesReviewedOnPullRequest(env: Env, buildId: string): Promise<void> {
+  await env.DB.prepare(
+    `UPDATE snapshots SET review = 'accepted', reviewed_by = 'auto (default branch)', reviewed_at = ?
+     WHERE build_id = ? AND status IN ('changed', 'new') AND review IS NULL`,
+  )
+    .bind(now(), buildId)
+    .run();
+}
+
 export async function finishBuild(env: Env, buildId: string): Promise<void> {
   const build = await getBuild(env, buildId);
   const project = await getProject(env, build.project_id);
@@ -330,16 +343,8 @@ export async function finishBuild(env: Env, buildId: string): Promise<void> {
       .bind(buildId, build.baseline_build_id, buildId)
       .run();
   }
-  if (build.branch === project.default_branch) {
-    // What lands on the default branch was already reviewed on its pull request.
-    await env.DB.prepare(
-      `UPDATE snapshots SET review = 'accepted', reviewed_by = 'auto (default branch)', reviewed_at = ?
-       WHERE build_id = ? AND status IN ('changed', 'new') AND review IS NULL`,
-    )
-      .bind(now(), buildId)
-      .run();
-  }
-  await settleBuild(env, buildId);
+  if (build.branch === project.default_branch) await acceptChangesReviewedOnPullRequest(env, buildId);
+  if (!(await settleBuild(env, buildId, ["comparing"]))) throw await cancelled(env, buildId);
 }
 
 export async function countSnapshots(env: Env, buildId: string): Promise<Counts> {
@@ -383,56 +388,58 @@ export function buildUrl(build: BuildRow): string {
   return `${build.origin}/builds/${build.id}`;
 }
 
-/** Derive the build status from its snapshots, persist it and report it. Called after every review. */
-export async function settleBuild(env: Env, buildId: string): Promise<BuildRow> {
+const REVIEWABLE: BuildStatus[] = ["pending", "accepted", "rejected"];
+
+/** Writes status in one statement, only while it is in `from`. See spec/build-lifecycle.ts. */
+export async function settleBuild(env: Env, buildId: string, from: BuildStatus[]): Promise<BuildRow | null> {
   const counts = await countSnapshots(env, buildId);
   const status = statusFromCounts(counts);
   const error =
     status === "failed"
       ? `${counts.error} ${counts.error === 1 ? "story" : "stories"} failed to render`
       : null;
-  await env.DB.prepare(
-    "UPDATE builds SET status = ?, error = ?, finished_at = COALESCE(finished_at, ?) WHERE id = ?",
+  const build = await env.DB.prepare(
+    `UPDATE builds SET status = ?, error = ?, finished_at = COALESCE(finished_at, ?)
+     WHERE id = ? AND status IN (SELECT value FROM json_each(?))
+     RETURNING *`,
   )
-    .bind(status, error, now(), buildId)
-    .run();
-  const build = await getBuild(env, buildId);
+    .bind(status, error, now(), buildId, JSON.stringify(from))
+    .first<BuildRow>();
+  if (!build) return null;
   await reportToGitHub(env, await getProject(env, build.project_id), build, counts, buildUrl(build));
   return build;
 }
 
-export const isReviewable = (build: BuildRow) => ["pending", "accepted", "rejected"].includes(build.status);
+export const isReviewable = (build: BuildRow) => REVIEWABLE.includes(build.status);
 
-/**
- * Record a verdict on changed or new snapshots and settle the build again. Without ids the
- * verdict applies to everything that is still undecided; `null` withdraws a verdict.
- */
 export async function reviewSnapshots(
   env: Env,
   buildId: string,
   opts: { snapshotIds?: number[]; review: "accepted" | "rejected" | null; reviewer: string },
 ): Promise<BuildRow> {
   const { snapshotIds, review, reviewer } = opts;
-  const scope = snapshotIds
-    ? "AND id IN (SELECT value FROM json_each(?))"
-    : "AND review IS NULL AND ? IS NOT NULL";
+  const withdrawing = review === null;
+  const namedIds = "AND id IN (SELECT value FROM json_each(?))";
+  const undecidedOnly = "AND review IS NULL AND ? IS NOT NULL";
+  const scope = snapshotIds ? namedIds : undecidedOnly;
+  const notNullSentinel = "all";
   await env.DB.prepare(
     `UPDATE snapshots SET review = ?, reviewed_by = ?, reviewed_at = ?
      WHERE build_id = ? AND status IN ('changed', 'new') ${scope}`,
   )
     .bind(
       review,
-      review ? reviewer : null,
-      review ? now() : null,
+      withdrawing ? null : reviewer,
+      withdrawing ? null : now(),
       buildId,
-      snapshotIds ? JSON.stringify(snapshotIds) : "all",
+      snapshotIds ? JSON.stringify(snapshotIds) : notNullSentinel,
     )
     .run();
-  return settleBuild(env, buildId);
+  return (await settleBuild(env, buildId, REVIEWABLE)) ?? getBuild(env, buildId);
 }
 
 export async function failBuild(env: Env, buildId: string, message: string): Promise<void> {
-  // Already failed on purpose (superseded by a newer build): keep that reason, report nothing.
+  // Already failed, so keep that reason. See spec/build-lifecycle.ts.
   if ((await getBuild(env, buildId)).status === "failed") return;
   await env.DB.prepare("UPDATE builds SET status = 'failed', error = ?, finished_at = ? WHERE id = ?")
     .bind(message.slice(0, 1000), now(), buildId)

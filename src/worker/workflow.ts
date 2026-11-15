@@ -13,21 +13,16 @@ import {
   reportStarted,
 } from "./pipeline";
 
-/**
- * Durable pipeline for one build: plan -> capture (batched) -> compare (batched) -> finish.
- * Every step is idempotent, so a retried step picks up where the failed attempt stopped.
- */
+/** Steps are idempotent, so a retry resumes after the last step that finished. */
 export class CaptureWorkflow extends WorkflowEntrypoint<Env, CaptureParams> {
   async run(event: WorkflowEvent<CaptureParams>, step: WorkflowStep) {
     await runCapture(this.env, event.payload.buildId, step);
   }
 }
 
-/** The pipeline itself, separate from the entrypoint class so that it can be driven directly. */
 export async function runCapture(env: Env, buildId: string, step: WorkflowStep): Promise<void> {
-  // One browser session per shard; kept so the browsers can be closed whatever happens.
-  const sessions: (string | null)[] = [];
-  const closeBrowsers = () => Promise.all(sessions.map((id) => browserDriver.closeBrowser(env, id)));
+  const sessionIds: (string | null)[] = [];
+  const closeBrowsers = () => Promise.all(sessionIds.map((id) => browserDriver.closeBrowser(env, id)));
   try {
     const queued = await step.do("plan", async () => {
       const count = await planSnapshots(env, buildId);
@@ -35,21 +30,18 @@ export async function runCapture(env: Env, buildId: string, step: WorkflowStep):
       return count;
     });
 
-    // Shards split the snapshots between browsers and run side by side.
-    // `queued` is 0 when an identical earlier build supplied every screenshot.
     const { browsers } = limits(env);
     const count = Math.min(browsers, Math.ceil(queued / CAPTURE_BATCH));
     const captureShard = async (index: number) => {
-      sessions[index] = null;
+      sessionIds[index] = null;
       for (let i = 0; ; i++) {
         const batch: { remaining: number; sessionId: string | null } = await step.do(
           `capture ${index + 1}/${count} #${i}`,
-          // Retries cover transient failures, the new-browser rate limit of Workers Free
-          // (1 per 20s), and waiting for a free slot under MAX_CONCURRENT_BROWSERS.
+          // Workers Free starts one browser per 20s; retries also wait for a free browser.
           { retries: { limit: 10, delay: "30 seconds", backoff: "constant" }, timeout: "10 minutes" },
-          () => captureBatch(env, buildId, { index, count }, sessions[index] ?? null),
+          () => captureBatch(env, buildId, { index, count }, sessionIds[index] ?? null),
         );
-        sessions[index] = batch.sessionId;
+        sessionIds[index] = batch.sessionId;
         if (batch.remaining === 0) break;
       }
     };

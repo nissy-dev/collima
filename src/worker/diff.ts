@@ -1,8 +1,10 @@
 import { decode, encode } from "fast-png";
 import pixelmatch from "pixelmatch";
 
-/** Same default sensitivity as Chromatic's `diffThreshold`. */
+/** Chromatic's default diffThreshold. */
 export const DIFF_THRESHOLD = 0.063;
+// Rare in UI screenshots, so the overlay stays readable.
+const DIFF_MAGENTA: [number, number, number] = [224, 26, 168];
 
 export interface Rgba {
   width: number;
@@ -24,7 +26,7 @@ export function decodePng(bytes: Uint8Array): Rgba {
       data[j + 2] = src[i++] ?? 0;
       data[j + 3] = 255;
     } else {
-      // greyscale (1) or greyscale + alpha (2)
+      // PNG: 1 greyscale channel, or 2 with alpha.
       const v = src[i++] ?? 0;
       data[j] = data[j + 1] = data[j + 2] = v;
       data[j + 3] = channels === 2 ? (src[i++] ?? 0) : 255;
@@ -33,8 +35,7 @@ export function decodePng(bytes: Uint8Array): Rgba {
   return { width, height, data };
 }
 
-/** Copy an image onto a transparent canvas of the given size (top-left aligned). */
-function pad(img: Rgba, width: number, height: number): Uint8Array {
+function padTopLeft(img: Rgba, width: number, height: number): Uint8Array {
   if (img.width === width && img.height === height) return img.data;
   const out = new Uint8Array(width * height * 4);
   for (let y = 0; y < img.height; y++) {
@@ -45,9 +46,7 @@ function pad(img: Rgba, width: number, height: number): Uint8Array {
 }
 
 export interface DiffResult {
-  /** Number of pixels that differ. 0 means visually identical. */
   diffPixels: number;
-  /** Transparent PNG with differing pixels painted, sized to cover both images. Null when identical. */
   diffPng: Uint8Array | null;
   width: number;
   height: number;
@@ -59,13 +58,19 @@ export function diffPng(baselineBytes: Uint8Array, currentBytes: Uint8Array): Di
   const width = Math.max(a.width, b.width);
   const height = Math.max(a.height, b.height);
   const out = new Uint8Array(width * height * 4);
-  const diffPixels = pixelmatch(pad(a, width, height), pad(b, width, height), out, width, height, {
-    threshold: DIFF_THRESHOLD,
-    diffMask: true,
-    // Magenta rarely occurs in real UIs, so the overlay stays readable on any screenshot.
-    diffColor: [224, 26, 168],
-    aaColor: [224, 26, 168],
-  });
+  const diffPixels = pixelmatch(
+    padTopLeft(a, width, height),
+    padTopLeft(b, width, height),
+    out,
+    width,
+    height,
+    {
+      threshold: DIFF_THRESHOLD,
+      diffMask: true,
+      diffColor: DIFF_MAGENTA,
+      aaColor: DIFF_MAGENTA,
+    },
+  );
   if (diffPixels === 0) return { diffPixels, diffPng: null, width, height };
   return { diffPixels, diffPng: encode({ width, height, data: out, channels: 4, depth: 8 }), width, height };
 }

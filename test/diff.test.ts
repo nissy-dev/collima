@@ -20,8 +20,11 @@ describe("diffPng", () => {
   it("counts changed pixels and paints them on a transparent mask", () => {
     const before = solid(20, 10, [255, 255, 255]);
     const after = solid(20, 10, [255, 255, 255]);
-    // Paint a 4x2 black block.
-    for (let y = 0; y < 2; y++) for (let x = 0; x < 4; x++) after.data.set([0, 0, 0, 255], (y * 20 + x) * 4);
+    const blockWidth = 4;
+    const blockHeight = 2;
+    for (let y = 0; y < blockHeight; y++) {
+      for (let x = 0; x < blockWidth; x++) after.data.set([0, 0, 0, 255], (y * 20 + x) * 4);
+    }
     const afterPng = encode({ width: 20, height: 10, data: after.data, channels: 4, depth: 8 });
 
     const result = diffPng(before.png, afterPng);

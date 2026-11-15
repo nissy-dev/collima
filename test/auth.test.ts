@@ -17,7 +17,6 @@ const me = async (init: Parameters<typeof call>[2]) =>
   ((await (await call(t, "/api/me", init)).json()) as Json).identity;
 
 describe("GitHub sign-in", () => {
-  /** What the fake GitHub answers. */
   let github: { login: string; orgs: Record<string, string>; accessToken: string | undefined };
   let exchanged: Json[];
 
@@ -44,7 +43,6 @@ describe("GitHub sign-in", () => {
     );
   });
 
-  /** Go through the whole redirect dance and return the final response. */
   async function signIn() {
     const start = await call(t, "/auth/github");
     expect(start.status).toBe(302);
@@ -139,10 +137,11 @@ describe("Cloudflare Access", () => {
           .sign(privateKey);
       return { jwk, signer };
     };
-    const real = await make("key-1");
+    const kid = "key-1";
+    const real = await make(kid);
     sign = real.signer;
-    // Same key id, different key: the signature must not verify.
-    signWithOtherKey = (await make("key-1")).signer;
+    const otherKeySameKid = await make(kid);
+    signWithOtherKey = otherKeySameKid.signer;
     certs = { keys: [real.jwk] };
   });
   let certs: { keys: unknown[] };

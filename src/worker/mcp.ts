@@ -5,28 +5,14 @@ import { buildUrl, countSnapshots, isReviewable, reviewSnapshots } from "./pipel
 import { keys, storybookToken } from "./storage";
 import { now, sha256Hex } from "./util";
 
-/**
- * Model Context Protocol endpoint (Streamable HTTP, stateless, JSON responses), so that coding
- * agents can read build results, look at the screenshots and, if their token allows, review them.
- *
- * Implemented directly on JSON-RPC: the server only offers tools, which needs four methods.
- */
-
 const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-/** Larger images are described instead of inlined; agents have limited room for them. */
 const MAX_INLINE_IMAGE_BYTES = 3 * 1024 * 1024;
 const MAX_LISTED_SNAPSHOTS = 200;
 const MAX_BATCH = 20;
 
 export const MCP_TOKEN_PREFIX = "vrt_mcp_";
-/** How often, at most, the time a token was last used is written down. */
 const LAST_USED_RESOLUTION_MS = 60 * 60 * 1000;
 
-/**
- * Who is calling: an MCP token, created by a signed-in user in the review UI. It reads every
- * project, like its owner, and reviews in the owner's name if it was created with that right.
- * Upload tokens are not accepted here, so the credential CI holds cannot read or review.
- */
 interface Scope {
   canReview: boolean;
   owner: string;
@@ -34,14 +20,13 @@ interface Scope {
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 
-class ToolError extends Error {}
+class ToolResultError extends Error {}
 
 interface Tool {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
-  /** Only offered to tokens that may review. */
-  review?: boolean;
+  requiresReview?: boolean;
   run(ctx: { env: Env; scope: Scope; origin: string }, args: Record<string, unknown>): Promise<Content[]>;
 }
 
@@ -93,20 +78,19 @@ function summarizeSnapshot(s: SnapshotRow) {
   };
 }
 
-/** The project a call is about: the named one, or the only one there is. */
 async function projectId(env: Env, args: Record<string, unknown>): Promise<string> {
   const requested = str(args.project);
   if (requested) return requested;
   const { results } = await env.DB.prepare("SELECT id FROM projects LIMIT 2").all<{ id: string }>();
   if (results.length === 1 && results[0]) return results[0].id;
-  throw new ToolError("project is required. Call list_projects to see the project ids.");
+  throw new ToolResultError("project is required. Call list_projects to see the project ids.");
 }
 
 async function loadBuild(env: Env, id: unknown): Promise<BuildRow> {
   const buildId = str(id);
-  if (!buildId) throw new ToolError("buildId is required");
+  if (!buildId) throw new ToolResultError("buildId is required");
   const build = await env.DB.prepare("SELECT * FROM builds WHERE id = ?").bind(buildId).first<BuildRow>();
-  if (!build) throw new ToolError(`Build ${buildId} not found`);
+  if (!build) throw new ToolResultError(`Build ${buildId} not found`);
   return build;
 }
 
@@ -225,11 +209,11 @@ const TOOLS: Tool[] = [
       required: ["snapshotId"],
     },
     async run({ env, origin }, args) {
-      if (!Number.isInteger(args.snapshotId)) throw new ToolError("snapshotId is required");
+      if (!Number.isInteger(args.snapshotId)) throw new ToolResultError("snapshotId is required");
       const snapshot = await env.DB.prepare("SELECT * FROM snapshots WHERE id = ?")
         .bind(args.snapshotId)
         .first<SnapshotRow>();
-      if (!snapshot) throw new ToolError(`Snapshot ${args.snapshotId} not found`);
+      if (!snapshot) throw new ToolResultError(`Snapshot ${args.snapshotId} not found`);
       const build = await loadBuild(env, snapshot.build_id);
 
       const hashes = {
@@ -275,7 +259,7 @@ const TOOLS: Tool[] = [
       "token. Without snapshotIds the verdict applies to every change that has no verdict yet. " +
       "`undo` withdraws the verdict of the given snapshots. Accepting makes the changes the " +
       "baseline for the next builds, so only do this when the user asked for it.",
-    review: true,
+    requiresReview: true,
     inputSchema: {
       type: "object",
       properties: {
@@ -287,13 +271,13 @@ const TOOLS: Tool[] = [
     },
     async run({ env, scope }, args) {
       const build = await loadBuild(env, args.buildId);
-      if (!isReviewable(build)) throw new ToolError(`A ${build.status} build cannot be reviewed`);
+      if (!isReviewable(build)) throw new ToolResultError(`A ${build.status} build cannot be reviewed`);
       const review = args.review;
       if (review !== "accepted" && review !== "rejected" && review !== "undo") {
-        throw new ToolError("review must be accepted, rejected or undo");
+        throw new ToolResultError("review must be accepted, rejected or undo");
       }
       const ids = Array.isArray(args.snapshotIds) ? args.snapshotIds.filter(Number.isInteger) : undefined;
-      if (review === "undo" && !ids?.length) throw new ToolError("undo needs snapshotIds");
+      if (review === "undo" && !ids?.length) throw new ToolResultError("undo needs snapshotIds");
       const settled = await reviewSnapshots(env, build.id, {
         snapshotIds: ids as number[] | undefined,
         review: review === "undo" ? null : review,
@@ -328,47 +312,64 @@ const rpcError = (id: RpcRequest["id"], code: number, message: string) => ({
   error: { code, message },
 });
 
+interface Call {
+  ctx: { env: Env; scope: Scope; origin: string };
+  tools: Tool[];
+  id: string | number;
+  params: Record<string, unknown>;
+}
+
+async function callTool({ ctx, tools, id, params }: Call) {
+  const tool = tools.find((candidate) => candidate.name === params.name);
+  if (!tool) return rpcError(id, -32602, `Unknown tool: ${String(params.name)}`);
+  try {
+    const content = await tool.run(ctx, (params.arguments ?? {}) as Record<string, unknown>);
+    return result(id, { content, isError: false });
+  } catch (err) {
+    if (!(err instanceof ToolResultError)) throw err;
+    return result(id, { content: text(err.message), isError: true });
+  }
+}
+
+const METHODS = new Map<string, (call: Call) => unknown>([
+  [
+    "initialize",
+    ({ id, params }) =>
+      result(id, {
+        protocolVersion: PROTOCOL_VERSIONS.includes(params.protocolVersion as string)
+          ? params.protocolVersion
+          : PROTOCOL_VERSIONS[0],
+        capabilities: { tools: {} },
+        serverInfo: { name: "vrt-service", version: "0.1.0" },
+        instructions: INSTRUCTIONS,
+      }),
+  ],
+  ["ping", ({ id }) => result(id, {})],
+  [
+    "tools/list",
+    ({ id, tools }) =>
+      result(id, {
+        tools: tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
+      }),
+  ],
+  ["tools/call", callTool],
+]);
+
+const isNotification = (msg: RpcRequest) => msg.id === undefined || msg.id === null;
+
 async function handle(env: Env, scope: Scope, origin: string, msg: RpcRequest) {
   if (msg?.jsonrpc !== "2.0" || typeof msg.method !== "string") {
     return rpcError(msg?.id, -32600, "Invalid request");
   }
-  // Notifications get no response.
-  if (msg.id === undefined || msg.id === null) return null;
-  const tools = TOOLS.filter((tool) => scope.canReview || !tool.review);
-
-  switch (msg.method) {
-    case "initialize": {
-      const requested = msg.params?.protocolVersion;
-      return result(msg.id, {
-        protocolVersion: PROTOCOL_VERSIONS.includes(requested as string) ? requested : PROTOCOL_VERSIONS[0],
-        capabilities: { tools: {} },
-        serverInfo: { name: "vrt-service", version: "0.1.0" },
-        instructions: INSTRUCTIONS,
-      });
-    }
-    case "ping":
-      return result(msg.id, {});
-    case "tools/list":
-      return result(msg.id, {
-        tools: tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
-      });
-    case "tools/call": {
-      const tool = tools.find((candidate) => candidate.name === msg.params?.name);
-      if (!tool) return rpcError(msg.id, -32602, `Unknown tool: ${String(msg.params?.name)}`);
-      const args = (msg.params?.arguments ?? {}) as Record<string, unknown>;
-      try {
-        return result(msg.id, { content: await tool.run({ env, scope, origin }, args), isError: false });
-      } catch (err) {
-        // Problems the model can act on are tool results; anything else is a server error.
-        if (!(err instanceof ToolError)) throw err;
-        return result(msg.id, { content: text(err.message), isError: true });
-      }
-    }
-    default:
-      return rpcError(msg.id, -32601, `Method not found: ${msg.method}`);
-  }
+  if (isNotification(msg)) return null;
+  const id = msg.id as string | number;
+  const method = METHODS.get(msg.method);
+  if (!method) return rpcError(id, -32601, `Method not found: ${msg.method}`);
+  const tools = TOOLS.filter((tool) => scope.canReview || !tool.requiresReview);
+  return method({ ctx: { env, scope, origin }, tools, id, params: msg.params ?? {} });
 }
 
+// Upload tokens are refused. An MCP token reads every project and reviews as its owner.
 async function authenticate(env: Env, header: string | undefined): Promise<Scope | null> {
   const token = header?.match(/^Bearer\s+(.+)$/i)?.[1];
   if (!token?.startsWith(MCP_TOKEN_PREFIX)) return null;
@@ -413,5 +414,5 @@ mcp.post("/", async (c) => {
   return c.json(Array.isArray(body) ? responses : responses[0]);
 });
 
-// No server-initiated messages and no sessions: there is nothing to stream or to close.
+// Stateless MCP: nothing to stream (GET) and no session to close (DELETE).
 mcp.all("/", (c) => c.json({ error: "Use POST" }, 405, { allow: "POST" }));

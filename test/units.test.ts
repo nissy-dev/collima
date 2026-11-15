@@ -13,8 +13,7 @@ describe("util", () => {
     expect(await sha256Hex(new TextEncoder().encode("abc"))).toBe(expected);
   });
 
-  it("signs with HMAC-SHA256", async () => {
-    // RFC 4231, test case 2.
+  it("matches RFC 4231 test case 2", async () => {
     expect(await hmacHex("Jefe", "what do ya want for nothing?")).toBe(
       "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
     );

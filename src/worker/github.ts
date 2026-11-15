@@ -7,7 +7,7 @@ export interface Counts {
   new: number;
   removed: number;
   error: number;
-  /** Among `changed` + `new`. */
+  // Among changed + new only.
   accepted: number;
   rejected: number;
   unreviewed: number;
@@ -72,7 +72,6 @@ function commentBody(project: ProjectRow, build: BuildRow, counts: Counts, url: 
   ].join("\n");
 }
 
-/** Push the build outcome to GitHub as a commit status and (on pull requests) a sticky comment. */
 export async function reportToGitHub(
   env: Env,
   project: ProjectRow,
@@ -106,7 +105,7 @@ export async function reportToGitHub(
       : await gh(env, "POST", `${base}/${build.pr_number}/comments`, { body });
     if (!commentRes.ok) console.warn("GitHub comment failed", commentRes.status, await commentRes.text());
   } catch (err) {
-    // Reporting must never break the build pipeline or a review action.
+    // A GitHub failure must not fail the build or the review.
     console.warn("GitHub reporting failed", err);
   }
 }

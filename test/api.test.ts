@@ -43,9 +43,8 @@ afterEach(() => {
 const json = (res: Response) => res.json() as Promise<Json>;
 
 describe("sessions", () => {
-  it("reports nobody signed in without a session", async () => {
+  it("reports nobody signed in, and there is no password login", async () => {
     const me = await json(await call(t, "/api/me"));
-    // Nothing is configured: there is no way in, and in particular no password.
     expect(me).toEqual({ identity: null, auth: { github: false, access: false, dev: false } });
     expect((await call(t, "/api/auth/login", { method: "POST", body: { token: "x" } })).status).toBe(401);
   });
@@ -66,7 +65,6 @@ describe("sessions", () => {
     expect((await local("/api/auth/dev", { method: "POST" })).status).toBe(404);
 
     t.env.DEV_USER = "Dev";
-    // A deployed Worker is never reached under the name localhost.
     const deployed = await call(t, "/api/auth/dev", { method: "POST" });
     expect(deployed.status).toBe(404);
     expect(cookieFrom(deployed, "vrt_session")).toBeUndefined();
@@ -105,8 +103,8 @@ describe("sessions", () => {
     const stored = () => t.env.DB.prepare("SELECT value FROM settings WHERE key = 'signing_key'").first();
     const key = await stored();
     expect(key!.value).toMatch(/^[0-9a-f]{64}$/);
-    // Another Worker instance finds the same key instead of making its own.
-    forgetSigningKey();
+    const openAnotherIsolate = () => forgetSigningKey();
+    openAnotherIsolate();
     expect((await call(t, "/api/projects", { cookie })).status).toBe(200);
     expect(await stored()).toEqual(key);
   });
@@ -227,10 +225,11 @@ describe("MCP tokens", () => {
     expect((await post("null", "text/plain")).status).toBe(403);
     expect(await list()).toEqual([]);
     expect((await post("https://vrt.test", "application/json")).status).toBe(200);
-    // Reading is not a write.
-    expect(
-      (await call(t, "/api/tokens", { cookie, headers: { origin: "https://evil.example" } })).status,
-    ).toBe(200);
+    const crossSiteRead = await call(t, "/api/tokens", {
+      cookie,
+      headers: { origin: "https://evil.example" },
+    });
+    expect(crossSiteRead.status, "a read is allowed from another site").toBe(200);
   });
 
   it("keeps the two kinds of token apart: an MCP token cannot upload", async () => {
@@ -322,10 +321,9 @@ describe("uploading a build", () => {
     token = await createProject(t, cookie);
   });
 
-  it("requires a valid project token", async () => {
+  it("requires a project token, not a reviewer session", async () => {
     expect((await create({}, "")).status).toBe(401);
     expect((await create({}, "vrt_wrong")).status).toBe(401);
-    // A reviewer's session is not an upload credential.
     expect((await call(t, "/api/ci/builds", { method: "POST", cookie, body: {} })).status).toBe(401);
   });
 
@@ -342,8 +340,10 @@ describe("uploading a build", () => {
     ],
     ["a viewport that is too small", { branch: "main", commit: "abc1234", files: valid, viewports: [100] }],
     ["a fractional viewport", { branch: "main", commit: "abc1234", files: valid, viewports: [320.5] }],
-    // The commit is used in a GitHub API path with the service's own token.
-    ["a commit that is not a SHA", { branch: "main", commit: "abc1234/../../forks", files: valid }],
+    [
+      "a commit that would escape a GitHub API path",
+      { branch: "main", commit: "abc1234/../../forks", files: valid },
+    ],
     ["a commit with a query string", { branch: "main", commit: "abc1234?x=1", files: valid }],
     ["a branch that is not a string", { branch: { a: 1 }, commit: "abc1234", files: valid }],
     [
@@ -390,8 +390,7 @@ describe("uploading a build", () => {
     };
 
     expect((await put("a.bin")).status).toBe(200);
-    // Sending the same file again (a retry) is not counted twice.
-    expect((await put("a.bin")).status).toBe(200);
+    expect((await put("a.bin")).status, "a retry is not counted twice").toBe(200);
     const over = await put("b.bin");
     expect(over.status).toBe(413);
     expect((await json(over)).error).toMatch(/above the limit of 1 MB/);
@@ -440,11 +439,10 @@ describe("uploading a build", () => {
     const foreign = await put(await sha256Hex("not in the manifest"), "not in the manifest");
     expect(foreign.status).toBe(400);
 
-    // Finalizing is refused until everything has arrived.
     const early = await call(t, `/api/ci/builds/${id}/finalize`, { method: "POST", token });
-    expect(early.status).toBe(409);
+    expect(early.status, "finalize waits until every file has arrived").toBe(409);
     expect((await json(early)).missing).toHaveLength(3);
-    expect(t.created).toEqual([]);
+    expect(t.startedWorkflows).toEqual([]);
 
     for (const f of described) expect((await put(f.hash, f.bytes)).status).toBe(200);
     expect((await call(t, `/api/ci/builds/${id}/finalize`, { method: "POST", token })).status).toBe(200);
@@ -454,7 +452,7 @@ describe("uploading a build", () => {
     const { id } = await upload(t, token, files, { branch: "main" });
     const again = await call(t, `/api/ci/builds/${id}/finalize`, { method: "POST", token });
     expect(again.status).toBe(200);
-    expect(t.created).toEqual([id]);
+    expect(t.startedWorkflows).toEqual([id]);
 
     const hash = (await describeFiles(files))[0]!.hash;
     const late = await call(t, `/api/ci/builds/${id}/files/${hash}`, { method: "PUT", token, raw: "x" });
@@ -499,8 +497,10 @@ describe("hosted Storybook", () => {
     expect(res.status).toBe(200);
     expect(await res.text()).toBe("console.log(1)");
     expect(res.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
-    // Uploaded HTML must not be able to act with a reviewer's session.
-    expect(res.headers.get("content-security-policy")).toMatch(/^sandbox /);
+    expect(
+      res.headers.get("content-security-policy"),
+      "uploaded HTML must not use a reviewer's session",
+    ).toMatch(/^sandbox /);
     expect(res.headers.get("content-security-policy")).not.toContain("allow-same-origin");
     expect(res.headers.get("x-content-type-options")).toBe("nosniff");
   });
@@ -524,10 +524,12 @@ describe("hosted Storybook", () => {
     expect(wrong).not.toBe(base);
     expect((await call(t, `${wrong}iframe.html`, { cookie })).status).toBe(404);
     expect((await call(t, `${base}missing.js`)).status).toBe(404);
-    // A token is only good for its own build.
     const other = await build(t, token, storybook({ "a--a": {} }, { v: "2" }), { branch: "main" });
     const token40 = base.split("/")[3];
-    expect((await call(t, `/_sb/${other}/${token40}/iframe.html`)).status).toBe(404);
+    expect(
+      (await call(t, `/_sb/${other}/${token40}/iframe.html`)).status,
+      "a storybook token only opens its own build",
+    ).toBe(404);
   });
 
   it("redirects the permalink to the newest build of a branch", async () => {

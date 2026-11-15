@@ -6,9 +6,8 @@ import { signingKey } from "./secret";
 import { hmacHex, randomHex, safeEqual } from "./util";
 
 export interface Identity {
-  /** Stable identifier, e.g. `github:octocat`. */
+  /** provider:id, for example github:octocat. */
   sub: string;
-  /** Display name recorded on reviews. */
   name: string;
   provider: "github" | "access" | "dev";
 }
@@ -22,11 +21,7 @@ const SESSION_TTL_SECONDS = 60 * 60 * 24 * 14;
 
 const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 
-/**
- * The ways to sign in that are switched on. People only ever sign in through an identity
- * provider: GitHub or Cloudflare Access. `dev` is the exception for `pnpm dev`: it needs
- * DEV_USER to be set and the request to be for localhost, which a deployed Worker never sees.
- */
+/** `dev` is localhost only; a deployed Worker never receives that hostname. */
 export function authModes(env: Env, requestUrl: string) {
   return {
     github: Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),
@@ -47,7 +42,6 @@ function b64urlDecode(text: string): string {
   return new TextDecoder().decode(Uint8Array.from(bin, (ch) => ch.charCodeAt(0)));
 }
 
-/** The value of a session cookie for `identity`. */
 export async function signSession(env: Env, identity: Identity): Promise<string> {
   const payload = b64urlEncode(
     JSON.stringify({ ...identity, exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS }),
@@ -83,7 +77,7 @@ async function verifyAccess(env: Env, jwt: string): Promise<Identity | null> {
       audience: env.ACCESS_AUD,
     });
     const email = typeof payload.email === "string" && payload.email ? payload.email : null;
-    // Service tokens carry `common_name` instead of an email; they are not human reviewers.
+    // Access service tokens carry common_name, not email, and are not reviewers.
     if (!email) return null;
     return { sub: `access:${email}`, name: email, provider: "access" };
   } catch {
@@ -113,7 +107,6 @@ async function startSession(c: Ctx, identity: Identity) {
   });
 }
 
-/** Sign in as DEV_USER. Only possible where `authModes` reports `dev`. */
 export async function loginForDevelopment(c: Ctx): Promise<boolean> {
   const name = c.env.DEV_USER?.trim();
   if (!name || !authModes(c.env, c.req.url).dev) return false;
@@ -188,7 +181,7 @@ export async function githubCallback(c: Ctx): Promise<Response> {
 
   const users = list(c.env.GITHUB_ALLOWED_USERS);
   const orgs = list(c.env.GITHUB_ALLOWED_ORGS);
-  // Without an allow-list nobody gets in: never open the site to every GitHub account.
+  // Fail closed: an empty allow-list admits nobody.
   let allowed = users.includes(login);
   for (const org of orgs) {
     if (allowed) break;

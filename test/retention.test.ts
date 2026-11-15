@@ -21,8 +21,7 @@ interface BuildSeed {
   branch: string;
   status: string;
   createdAt: number;
-  /** [image, baseline, diff] hashes of one snapshot each. */
-  snapshots?: [string | null, string | null, string | null][];
+  snapshots?: [image: string | null, baseline: string | null, diff: string | null][];
 }
 
 async function seed(builds: BuildSeed[]) {
@@ -106,7 +105,6 @@ describe("cleanup", () => {
   it("deletes expired builds and abandoned uploads, but keeps each project's baseline", async () => {
     const result = await cleanup(t.env, NOW);
     expect(result).toMatchObject({ builds: 4, images: 3 });
-    // "baseline" is as old as the others, yet it is what the next build is compared with.
     expect(await buildIds()).toEqual(["baseline", "recent", "uploading"]);
 
     const left = await t.env.DB.prepare("SELECT DISTINCT build_id FROM snapshots ORDER BY build_id").all();

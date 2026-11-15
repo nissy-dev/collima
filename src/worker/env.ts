@@ -7,9 +7,7 @@ export interface Env {
   CAPTURE_WORKFLOW: Workflow<CaptureParams>;
 
   PUBLIC_URL?: string;
-  /** Local development only: a name to sign in as without an identity provider. See auth.ts. */
   DEV_USER?: string;
-  // Speed and spending limits; see limits.ts for meaning and defaults.
   CAPTURE_BROWSERS?: string;
   CAPTURE_PAGES?: string;
   MAX_CONCURRENT_BROWSERS?: string;
@@ -26,7 +24,7 @@ export interface Env {
 
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
-  /** Service token the capture browser presents when the deployment sits behind Cloudflare Access. */
+  // Service token the capture browser presents behind Cloudflare Access.
   CF_ACCESS_CLIENT_ID?: string;
   CF_ACCESS_CLIENT_SECRET?: string;
 }

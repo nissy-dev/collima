@@ -4,7 +4,6 @@ import { acquireBrowser, captureStory, closeBrowser } from "../src/worker/captur
 import type { Env } from "../src/worker/env";
 import { LOOKS_RENDERED, RENDER_STATE, SETTLE } from "../src/worker/inpage";
 
-// The Browser Rendering client: each test decides what its calls do.
 const client = {
   connect: vi.spyOn(puppeteer, "connect"),
   launch: vi.spyOn(puppeteer, "launch"),
@@ -14,14 +13,10 @@ const env = { BROWSER: {} } as Env;
 const bytes = (...values: number[]) => new Uint8Array(values);
 
 interface PageScript {
-  /** HTTP status of the Storybook iframe. */
   status?: number;
-  /** What the render watcher reports: "rendered", "error:<message>" or "" (nothing yet). */
-  state?: string;
+  state?: "rendered" | `error:${string}` | "";
   looksRendered?: boolean;
-  /** Content height reported once the page has settled. */
   height?: number;
-  /** Successive screenshots; the last one repeats. */
   shots?: Uint8Array[];
   gotoError?: Error;
 }
@@ -98,10 +93,10 @@ describe("captureStory", () => {
   });
 
   it("throws when the Storybook itself cannot be loaded, so the whole step is retried", async () => {
-    // The message becomes the build's error, so it must not contain the capture URL.
-    await expect(capture(fakePage({ status: 404 }))).rejects.toThrow(
-      /^The hosted Storybook returned HTTP 404$/,
-    );
+    await expect(
+      capture(fakePage({ status: 404 })),
+      "the build error must not include the capture URL",
+    ).rejects.toThrow(/^The hosted Storybook returned HTTP 404$/);
     await expect(capture(fakePage({ gotoError: new Error("Target closed") }))).rejects.toThrow(
       "Target closed",
     );

@@ -3,27 +3,16 @@ import { limits } from "./limits";
 import { keys } from "./storage";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** Work per cron run is bounded; anything left over is picked up by the next run. */
 const MAX_BUILDS_PER_RUN = 25;
 const MAX_FILES_PER_RUN = 5000;
-/** R2 deletes up to 1000 keys in one call. */
-const DELETE_CHUNK = 1000;
+const R2_MAX_KEYS_PER_DELETE = 1000;
 
 async function deleteKeys(env: Env, objectKeys: string[]): Promise<void> {
-  for (let i = 0; i < objectKeys.length; i += DELETE_CHUNK) {
-    await env.BUCKET.delete(objectKeys.slice(i, i + DELETE_CHUNK));
+  for (let i = 0; i < objectKeys.length; i += R2_MAX_KEYS_PER_DELETE) {
+    await env.BUCKET.delete(objectKeys.slice(i, i + R2_MAX_KEYS_PER_DELETE));
   }
 }
 
-/**
- * Storage is the one cost that grows without anyone doing anything, so old data is removed:
- *
- * - builds older than the retention period, except each project's newest known-good build
- *   on its default branch (the baseline everything else is compared with);
- * - builds whose upload was abandoned;
- * - images that only the deleted builds referenced;
- * - Storybook files that no build has used during the retention period.
- */
 export async function cleanup(env: Env, nowMs = Date.now()) {
   const { retentionDays } = limits(env);
   const cutoff = nowMs - retentionDays * DAY_MS;
@@ -47,8 +36,6 @@ export async function cleanup(env: Env, nowMs = Date.now()) {
 
   let images = 0;
   for (const build of expired) {
-    // Images are content-addressed and shared between builds: delete only those that no
-    // other build's snapshots point at.
     const { results: orphans } = await env.DB.prepare(
       `WITH mine AS (
          SELECT image_hash AS h FROM snapshots WHERE build_id = ?1
@@ -67,12 +54,12 @@ export async function cleanup(env: Env, nowMs = Date.now()) {
       keys.manifest(build.id),
       ...orphans.map((o) => keys.image(build.project_id, o.h)),
     ]);
-    // Snapshots go with the build (ON DELETE CASCADE).
+    // snapshots.build_id references this row ON DELETE CASCADE.
     await env.DB.prepare("DELETE FROM builds WHERE id = ?").bind(build.id).run();
     images += orphans.length;
   }
 
-  // A file still used by a recent build had `last_used_at` refreshed when that build was created.
+  // A later build that reuses a file refreshes last_used_at.
   const { results: staleFiles } = await env.DB.prepare(
     "SELECT project_id, hash FROM files WHERE last_used_at < ? LIMIT ?",
   )
