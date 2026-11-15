@@ -154,3 +154,6 @@ vite.config.ts.timestamp-*
 
 # Turbo Repo
 .turbo
+
+# cccc
+.cccc.cache

@@ -10,5 +10,5 @@
     "noEmit": true,
     "types": ["./worker-configuration.d.ts", "@cloudflare/vitest-plugin/types"]
   },
-  "include": ["src/worker", "test"]
+  "include": ["src/worker", "test", "spec"]
 }

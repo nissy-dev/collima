@@ -1,0 +1,3 @@
+max-cognitive = 15
+max-cyclomatic = 15
+exclude = ["dist/**", "storybook-static/**", "worker-configuration.d.ts"]

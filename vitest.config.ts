@@ -8,8 +8,7 @@ export default defineConfig({
   test: {
     projects: [
       {
-        // The Worker's tests run inside the Workers runtime (workerd), with the bindings of
-        // wrangler.jsonc: local D1 and R2 and the real Workflows engine. Only the browser is faked.
+        // workerd, with the wrangler.jsonc bindings and the real Workflows engine.
         plugins: [
           cloudflareTest(async () => ({
             wrangler: { configPath: "./wrangler.jsonc" },
@@ -26,8 +25,7 @@ export default defineConfig({
         },
       },
       {
-        // The CLI is a Node program: it is run as a child process against the Worker, which is
-        // served from Node for that purpose (see test/node/env.ts).
+        // Node cannot load cloudflare: modules or puppeteer, so they are stubbed.
         resolve: {
           alias: {
             "cloudflare:workers": stub("cloudflare-workers"),
@@ -37,7 +35,7 @@ export default defineConfig({
         },
         test: {
           name: "node",
-          include: ["test/node/*.test.mjs", "src/**/*.test.ts"],
+          include: ["test/node/*.test.mjs", "src/**/*.test.ts", "spec/**/*.test.ts"],
           testTimeout: 30_000,
           hookTimeout: 60_000,
         },

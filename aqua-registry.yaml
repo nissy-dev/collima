@@ -1,0 +1,17 @@
+packages:
+  - type: github_release
+    repo_owner: moznion
+    repo_name: cccc
+    description: Cognitive and cyclomatic complexity of every function
+    asset: cccc-{{.Version}}-{{.Arch}}-{{.OS}}.tar.gz
+    format: tar.gz
+    supported_envs:
+      - darwin
+      - linux
+    replacements:
+      darwin: apple-darwin
+      linux: unknown-linux-musl
+      amd64: x86_64
+      arm64: aarch64
+    files:
+      - name: cccc
