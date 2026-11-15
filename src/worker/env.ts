@@ -1,0 +1,110 @@
+import type { BrowserWorker } from "@cloudflare/puppeteer";
+
+export interface Env {
+  DB: D1Database;
+  BUCKET: R2Bucket;
+  BROWSER: BrowserWorker;
+  CAPTURE_WORKFLOW: Workflow<CaptureParams>;
+
+  PUBLIC_URL?: string;
+  /** Local development only: a name to sign in as without an identity provider. See auth.ts. */
+  DEV_USER?: string;
+  // Speed and spending limits; see limits.ts for meaning and defaults.
+  CAPTURE_BROWSERS?: string;
+  CAPTURE_PAGES?: string;
+  MAX_CONCURRENT_BROWSERS?: string;
+  BROWSER_MINUTES_PER_DAY?: string;
+  MAX_SNAPSHOTS_PER_BUILD?: string;
+  MAX_BUILD_MB?: string;
+  RETENTION_DAYS?: string;
+
+  GITHUB_TOKEN?: string;
+  GITHUB_CLIENT_ID?: string;
+  GITHUB_CLIENT_SECRET?: string;
+  GITHUB_ALLOWED_USERS?: string;
+  GITHUB_ALLOWED_ORGS?: string;
+
+  ACCESS_TEAM_DOMAIN?: string;
+  ACCESS_AUD?: string;
+  /** Service token the capture browser presents when the deployment sits behind Cloudflare Access. */
+  CF_ACCESS_CLIENT_ID?: string;
+  CF_ACCESS_CLIENT_SECRET?: string;
+}
+
+export interface CaptureParams {
+  buildId: string;
+}
+
+export type BuildStatus =
+  | "uploading"
+  | "capturing"
+  | "comparing"
+  | "passed"
+  | "pending"
+  | "accepted"
+  | "rejected"
+  | "failed";
+
+export type SnapshotStatus = "queued" | "captured" | "unchanged" | "changed" | "new" | "removed" | "error";
+
+export interface ProjectRow {
+  id: string;
+  name: string;
+  repo: string | null;
+  default_branch: string;
+  token_hash: string;
+  created_at: number;
+}
+
+export interface ApiTokenRow {
+  id: string;
+  name: string;
+  token_hash: string;
+  can_review: number;
+  owner_sub: string;
+  owner_name: string;
+  created_at: number;
+  last_used_at: number | null;
+}
+
+export interface BuildRow {
+  id: string;
+  project_id: string;
+  number: number;
+  branch: string;
+  commit_sha: string;
+  commit_message: string | null;
+  pr_number: number | null;
+  base_branch: string;
+  baseline_build_id: string | null;
+  status: BuildStatus;
+  viewports: string;
+  origin: string | null;
+  content_hash: string | null;
+  reused_from: string | null;
+  browser_ms: number;
+  uploaded_bytes: number;
+  error: string | null;
+  created_at: number;
+  finished_at: number | null;
+}
+
+export interface SnapshotRow {
+  id: number;
+  build_id: string;
+  story_id: string;
+  title: string;
+  name: string;
+  viewport: number;
+  status: SnapshotStatus;
+  image_hash: string | null;
+  width: number | null;
+  height: number | null;
+  baseline_hash: string | null;
+  diff_hash: string | null;
+  diff_pixels: number | null;
+  review: "accepted" | "rejected" | null;
+  reviewed_by: string | null;
+  reviewed_at: number | null;
+  error: string | null;
+}
