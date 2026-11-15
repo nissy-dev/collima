@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Snapshot } from "../api";
 import { Button } from "./Button";
 import { cx } from "./cx";
@@ -23,13 +23,149 @@ function Figure({ caption, children }: { caption: string; children: React.ReactN
   );
 }
 
-/** Full-screen comparison of one snapshot with its baseline. */
+type ImageUrl = (hash: string) => string;
+
+function Uncompared({ snapshot: s, imageUrl }: { snapshot: Snapshot; imageUrl: ImageUrl }) {
+  const hash = s.image ?? s.baseline;
+  if (!hash) return <p className={styles.detail}>Not captured yet.</p>;
+  return (
+    <Figure caption={s.status === "removed" ? "Baseline (story no longer exists)" : "This build"}>
+      <img className={styles.shot} src={imageUrl(hash)} alt={`${s.title} ${s.name}`} />
+    </Figure>
+  );
+}
+
+function SideBySide({ baseline, image }: { baseline: string; image: string }) {
+  return (
+    <div className={styles.side}>
+      <Figure caption="Baseline">
+        <img className={styles.shot} src={baseline} alt="Baseline" />
+      </Figure>
+      <Figure caption="This build">
+        <img className={styles.shot} src={image} alt="This build" />
+      </Figure>
+    </div>
+  );
+}
+
+function Swipe({ baseline, image }: { baseline: string; image: string }) {
+  const [swipe, setSwipe] = useState(50);
+  return (
+    <Figure caption="Baseline on the left, this build on the right">
+      <div className={styles.stack}>
+        <img className={styles.shot} src={baseline} alt="Baseline" />
+        <img
+          className={styles.shot}
+          src={image}
+          alt="This build"
+          style={{ clipPath: `inset(0 0 0 ${swipe}%)` }}
+        />
+        <span className={styles.swipeLine} style={{ left: `${swipe}%` }} />
+        <input
+          className={styles.swipeInput}
+          type="range"
+          min={0}
+          max={100}
+          value={swipe}
+          aria-label="Swipe position"
+          onChange={(e) => setSwipe(Number(e.target.value))}
+        />
+      </div>
+    </Figure>
+  );
+}
+
+function Highlight({ snapshot: s, image, diff }: { snapshot: Snapshot; image: string; diff?: string }) {
+  // The diff spans both images, so it can be wider than this one.
+  const [maskRatio, setMaskRatio] = useState(1);
+  return (
+    <Figure caption={`This build, with ${s.diffPixels?.toLocaleString()} differing pixels highlighted`}>
+      <div className={styles.stack}>
+        <img className={cx(styles.shot, styles.dimmed)} src={image} alt="This build" />
+        <img
+          className={styles.overlay}
+          src={diff}
+          alt="Differences"
+          style={{ width: `${maskRatio * 100}%` }}
+          onLoad={(e) => s.width && setMaskRatio(e.currentTarget.naturalWidth / s.width)}
+        />
+      </div>
+    </Figure>
+  );
+}
+
+function Stage({
+  snapshot: s,
+  mode,
+  imageUrl,
+}: {
+  snapshot: Snapshot;
+  mode: ViewerMode;
+  imageUrl: ImageUrl;
+}) {
+  if (s.status === "error") return <ErrorNote>This story failed to render: {s.error}</ErrorNote>;
+  if (s.status !== "changed" || !s.baseline || !s.image)
+    return <Uncompared snapshot={s} imageUrl={imageUrl} />;
+  const baseline = imageUrl(s.baseline);
+  const image = imageUrl(s.image);
+  if (mode === "side") return <SideBySide baseline={baseline} image={image} />;
+  if (mode === "swipe") return <Swipe baseline={baseline} image={image} />;
+  return <Highlight snapshot={s} image={image} diff={s.diff ? imageUrl(s.diff) : undefined} />;
+}
+
+function ReviewButtons({
+  review,
+  onToggle,
+}: {
+  review: Review;
+  onToggle: (value: "accepted" | "rejected") => void;
+}) {
+  return (
+    <>
+      <Button variant="reject" aria-pressed={review === "rejected"} onClick={() => onToggle("rejected")}>
+        {review === "rejected" ? "Rejected" : "Reject"}
+      </Button>
+      <Button variant="accept" aria-pressed={review === "accepted"} onClick={() => onToggle("accepted")}>
+        {review === "accepted" ? "Accepted" : "Accept"}
+      </Button>
+    </>
+  );
+}
+
+function ModeSwitch({ mode, onChange }: { mode: ViewerMode; onChange: (mode: ViewerMode) => void }) {
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: a labelled group of toggle buttons, not a form fieldset
+    <div className={styles.segmented} role="group" aria-label="Comparison mode">
+      {(Object.keys(MODE_LABEL) as ViewerMode[]).map((m) => (
+        <button
+          type="button"
+          key={m}
+          className={styles.segment}
+          aria-pressed={mode === m}
+          onClick={() => onChange(m)}
+        >
+          {MODE_LABEL[m]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function useKeys(actions: Map<string, () => void>) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      actions.get(e.key)?.();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [actions]);
+}
+
 export function Viewer(props: {
   snapshot: Snapshot;
-  /** The snapshots Previous / Next step through. */
   list: Snapshot[];
-  /** URL of a stored image, given its hash. */
-  imageUrl: (hash: string) => string;
+  imageUrl: ImageUrl;
   canReview: boolean;
   initialMode?: ViewerMode;
   onNavigate: (id: number) => void;
@@ -39,9 +175,6 @@ export function Viewer(props: {
   const { snapshot: s, list, imageUrl, onNavigate, onClose, onReview } = props;
   const comparable = s.status === "changed" && s.baseline && s.image;
   const [mode, setMode] = useState<ViewerMode>(props.initialMode ?? "diff");
-  const [swipe, setSwipe] = useState(50);
-  // The diff mask covers both images, so it can be wider than this build's screenshot.
-  const [maskRatio, setMaskRatio] = useState(1);
   const index = list.findIndex((x) => x.id === s.id);
   const reviewable = props.canReview && (s.status === "changed" || s.status === "new");
 
@@ -57,86 +190,27 @@ export function Viewer(props: {
     [onReview, s.review],
   );
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "Escape") onClose();
-      else if (e.key === "ArrowRight" || e.key === "j") go(1);
-      else if (e.key === "ArrowLeft" || e.key === "k") go(-1);
-      else if (e.key === "1") setMode("diff");
-      else if (e.key === "2") setMode("side");
-      else if (e.key === "3") setMode("swipe");
-      else if (reviewable && e.key === "a") toggle("accepted");
-      else if (reviewable && e.key === "r") toggle("rejected");
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [go, onClose, toggle, reviewable]);
-
-  const shot = (hash: string | null | undefined) => (hash ? imageUrl(hash) : undefined);
-  let stage: React.ReactNode;
-  if (s.status === "error") {
-    stage = <ErrorNote>This story failed to render: {s.error}</ErrorNote>;
-  } else if (!comparable) {
-    const hash = s.image ?? s.baseline;
-    stage = hash ? (
-      <Figure caption={s.status === "removed" ? "Baseline (story no longer exists)" : "This build"}>
-        <img className={styles.shot} src={imageUrl(hash)} alt={`${s.title} ${s.name}`} />
-      </Figure>
-    ) : (
-      <p className={styles.detail}>Not captured yet.</p>
-    );
-  } else if (mode === "side") {
-    stage = (
-      <div className={styles.side}>
-        <Figure caption="Baseline">
-          <img className={styles.shot} src={shot(s.baseline)} alt="Baseline" />
-        </Figure>
-        <Figure caption="This build">
-          <img className={styles.shot} src={shot(s.image)} alt="This build" />
-        </Figure>
-      </div>
-    );
-  } else if (mode === "swipe") {
-    stage = (
-      <Figure caption="Baseline on the left, this build on the right">
-        <div className={styles.stack}>
-          <img className={styles.shot} src={shot(s.baseline)} alt="Baseline" />
-          <img
-            className={styles.shot}
-            src={shot(s.image)}
-            alt="This build"
-            style={{ clipPath: `inset(0 0 0 ${swipe}%)` }}
-          />
-          <span className={styles.swipeLine} style={{ left: `${swipe}%` }} />
-          <input
-            className={styles.swipeInput}
-            type="range"
-            min={0}
-            max={100}
-            value={swipe}
-            aria-label="Swipe position"
-            onChange={(e) => setSwipe(Number(e.target.value))}
-          />
-        </div>
-      </Figure>
-    );
-  } else {
-    stage = (
-      <Figure caption={`This build, with ${s.diffPixels?.toLocaleString()} differing pixels highlighted`}>
-        <div className={styles.stack}>
-          <img className={cx(styles.shot, styles.dimmed)} src={shot(s.image)} alt="This build" />
-          <img
-            className={styles.overlay}
-            src={shot(s.diff)}
-            alt="Differences"
-            style={{ width: `${maskRatio * 100}%` }}
-            onLoad={(e) => s.width && setMaskRatio(e.currentTarget.naturalWidth / s.width)}
-          />
-        </div>
-      </Figure>
-    );
-  }
+  useKeys(
+    useMemo(() => {
+      const next = () => go(1);
+      const previous = () => go(-1);
+      const keys = new Map<string, () => void>([
+        ["Escape", onClose],
+        ["ArrowRight", next],
+        ["j", next],
+        ["ArrowLeft", previous],
+        ["k", previous],
+        ["1", () => setMode("diff")],
+        ["2", () => setMode("side")],
+        ["3", () => setMode("swipe")],
+      ]);
+      if (reviewable) {
+        keys.set("a", () => toggle("accepted"));
+        keys.set("r", () => toggle("rejected"));
+      }
+      return keys;
+    }, [go, onClose, toggle, reviewable]),
+  );
 
   return (
     <div className={styles.viewer} role="dialog" aria-modal="true" aria-label={`${s.title} ${s.name}`}>
@@ -150,22 +224,7 @@ export function Viewer(props: {
             {s.title}, {s.viewport}px, {index + 1} of {list.length}
           </span>
         </div>
-        {comparable && (
-          // biome-ignore lint/a11y/useSemanticElements: a labelled group of toggle buttons, not a form fieldset
-          <div className={styles.segmented} role="group" aria-label="Comparison mode">
-            {(Object.keys(MODE_LABEL) as ViewerMode[]).map((m) => (
-              <button
-                type="button"
-                key={m}
-                className={styles.segment}
-                aria-pressed={mode === m}
-                onClick={() => setMode(m)}
-              >
-                {MODE_LABEL[m]}
-              </button>
-            ))}
-          </div>
-        )}
+        {comparable && <ModeSwitch mode={mode} onChange={setMode} />}
         <span className={styles.spacer} />
         <Button onClick={() => go(-1)} disabled={index <= 0}>
           Previous
@@ -173,26 +232,11 @@ export function Viewer(props: {
         <Button onClick={() => go(1)} disabled={index >= list.length - 1}>
           Next
         </Button>
-        {reviewable && (
-          <>
-            <Button
-              variant="reject"
-              aria-pressed={s.review === "rejected"}
-              onClick={() => toggle("rejected")}
-            >
-              {s.review === "rejected" ? "Rejected" : "Reject"}
-            </Button>
-            <Button
-              variant="accept"
-              aria-pressed={s.review === "accepted"}
-              onClick={() => toggle("accepted")}
-            >
-              {s.review === "accepted" ? "Accepted" : "Accept"}
-            </Button>
-          </>
-        )}
+        {reviewable && <ReviewButtons review={s.review} onToggle={toggle} />}
       </header>
-      <div className={styles.stage}>{stage}</div>
+      <div className={styles.stage}>
+        <Stage snapshot={s} mode={mode} imageUrl={imageUrl} />
+      </div>
       <footer className={styles.foot}>
         {s.reviewedBy ? `${s.review === "accepted" ? "Accepted" : "Rejected"} by ${s.reviewedBy}. ` : ""}
         Keys: arrows to move, A to accept, R to reject, 1–3 to switch view, Esc to close.

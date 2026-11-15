@@ -27,7 +27,7 @@ describe("timeAgo", () => {
     [29 * DAY, "29 days ago"],
     [45 * DAY, "1 month ago"],
     [400 * DAY, "1 year ago"],
-    // A clock that is slightly ahead must not produce "-3 seconds ago".
+    // Clock skew.
     [-3 * SECOND, "just now"],
   ])("%i ms ago is %s", (age, text) => {
     expect(timeAgo(NOW - age)).toBe(text);

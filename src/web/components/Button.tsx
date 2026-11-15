@@ -6,7 +6,6 @@ export type ButtonVariant = "default" | "primary" | "quiet" | "accept" | "reject
 
 interface Look {
   variant?: ButtonVariant;
-  /** Stretch to the full width of the container. */
   block?: boolean;
 }
 
@@ -23,7 +22,6 @@ export function Button({
   return <button className={className({ variant, block }, extra)} {...rest} />;
 }
 
-/** A link that looks like a button, for navigation that is the main action of a view. */
 export function ButtonLink({
   variant,
   block,

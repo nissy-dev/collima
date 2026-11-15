@@ -29,12 +29,10 @@ function Chip({ tone, children }: { tone: Tone; children: React.ReactNode }) {
   return <span className={cx(styles.chip, styles[tone])}>{children}</span>;
 }
 
-/** Status of a whole build. */
 export function StatusChip({ status }: { status: BuildStatus }) {
   return <Chip tone={BUILD_TONE[status]}>{STATUS_LABEL[status]}</Chip>;
 }
 
-/** Status of one snapshot; a review decision takes precedence over the comparison result. */
 export function SnapshotChip({ snapshot }: { snapshot: Pick<Snapshot, "status" | "review"> }) {
   if (snapshot.review === "accepted") return <Chip tone="good">Accepted</Chip>;
   if (snapshot.review === "rejected") return <Chip tone="bad">Rejected</Chip>;

@@ -26,24 +26,33 @@ const FILTERS: { key: Filter; label: string; match: (s: Snapshot) => boolean }[]
   { key: "unchanged", label: "Unchanged", match: (s) => s.status === "unchanged" },
 ];
 
-export function BuildPage({ id }: { id: string }) {
-  const { data, error, reload } = useResource<BuildDetail>(`/api/builds/${id}`, (d) =>
-    inProgress(d.build.status),
+function BaselineNote({ baseline, running }: { baseline: BuildDetail["baseline"]; running: boolean }) {
+  if (baseline) {
+    return (
+      <>
+        Compared with <Link href={`/builds/${baseline.id}`}>build #{baseline.number}</Link> on{" "}
+        {baseline.branch}.
+      </>
+    );
+  }
+  return running ? null : "No earlier build to compare with, so every story is new.";
+}
+
+function Progress({ done, total }: { done: number; total: number }) {
+  return (
+    <div className={styles.progress} role="status">
+      <progress className={styles.bar} value={done} max={total || 1} />
+      <Muted>{total ? `Captured ${done} of ${total} snapshots` : "Reading the Storybook…"}</Muted>
+    </div>
   );
-  const [filter, setFilter] = useState<Filter | null>(null);
-  const [openId, setOpenId] = useState<number | null>(null);
+}
+
+type ReviewAction = (snapshotIds: number[] | undefined, value: Review) => Promise<void>;
+
+function useReview(id: string, reload: () => Promise<unknown>) {
   const [actionError, setActionError] = useState<string | null>(null);
-
-  const snapshots = data?.snapshots ?? [];
-  const tabs = useMemo(
-    () => FILTERS.map((f) => ({ ...f, count: snapshots.filter(f.match).length })).filter((f) => f.count > 0),
-    [snapshots],
-  );
-  const active = tabs.find((f) => f.key === filter) ?? tabs[0];
-  const visible = useMemo(() => (active ? snapshots.filter(active.match) : []), [snapshots, active]);
-
-  const review = useCallback(
-    async (snapshotIds: number[] | undefined, value: Review) => {
+  const review: ReviewAction = useCallback(
+    async (snapshotIds, value) => {
       setActionError(null);
       try {
         await api(`/api/builds/${id}/review`, { method: "POST", body: { snapshotIds, review: value } });
@@ -54,25 +63,21 @@ export function BuildPage({ id }: { id: string }) {
     },
     [id, reload],
   );
+  return { review, actionError };
+}
 
-  if (error) {
-    return (
-      <Page>
-        <ErrorNote>{error.message}</ErrorNote>
-      </Page>
-    );
-  }
-  if (!data) return null;
+function BuildHead({
+  data,
+  reviewable,
+  review,
+}: {
+  data: BuildDetail;
+  reviewable: boolean;
+  review: ReviewAction;
+}) {
   const { build, project, counts, baseline } = data;
-  const running = inProgress(build.status);
-  const done = snapshots.filter((s) => s.status !== "queued").length;
-  const reviewable = ["pending", "accepted", "rejected"].includes(build.status);
-  const open = openId === null ? null : (snapshots.find((s) => s.id === openId) ?? null);
-  const imageUrl = (hash: string) => `/img/${project.id}/${hash}`;
-  const thumbUrl = (hash: string | null) => (hash ? imageUrl(hash) : null);
-
   return (
-    <Page>
+    <>
       <Crumbs
         items={[
           { href: "/", label: "Projects" },
@@ -85,14 +90,7 @@ export function BuildPage({ id }: { id: string }) {
         detail={
           <Muted as="p">
             {build.branch} at {build.commit.slice(0, 7)}, {timeAgo(build.createdAt)}.{" "}
-            {baseline ? (
-              <>
-                Compared with <Link href={`/builds/${baseline.id}`}>build #{baseline.number}</Link> on{" "}
-                {baseline.branch}.
-              </>
-            ) : running ? null : (
-              "No earlier build to compare with, so every story is new."
-            )}
+            <BaselineNote baseline={baseline} running={inProgress(build.status)} />
           </Muted>
         }
         actions={
@@ -108,22 +106,58 @@ export function BuildPage({ id }: { id: string }) {
           </>
         }
       />
+    </>
+  );
+}
 
+function BuildNotes({ data, actionError }: { data: BuildDetail; actionError: string | null }) {
+  const { build, counts, snapshots } = data;
+  const running = inProgress(build.status);
+  const done = snapshots.filter((s) => s.status !== "queued").length;
+  return (
+    <>
       {build.error && <ErrorNote>{build.error}</ErrorNote>}
       {actionError && <ErrorNote>{actionError}</ErrorNote>}
-
-      {running && (
-        <div className={styles.progress} role="status">
-          <progress className={styles.bar} value={done} max={snapshots.length || 1} />
-          <Muted>
-            {snapshots.length
-              ? `Captured ${done} of ${snapshots.length} snapshots`
-              : "Reading the Storybook…"}
-          </Muted>
-        </div>
-      )}
-
+      {running && <Progress done={done} total={snapshots.length} />}
       {!running && build.status === "passed" && <Lede>All {counts.total} snapshots match the baseline.</Lede>}
+    </>
+  );
+}
+
+export function BuildPage({ id }: { id: string }) {
+  const { data, error, reload } = useResource<BuildDetail>(`/api/builds/${id}`, (d) =>
+    inProgress(d.build.status),
+  );
+  const [filter, setFilter] = useState<Filter | null>(null);
+  const [openId, setOpenId] = useState<number | null>(null);
+  const { review, actionError } = useReview(id, reload);
+
+  const snapshots = data?.snapshots ?? [];
+  const tabs = useMemo(
+    () => FILTERS.map((f) => ({ ...f, count: snapshots.filter(f.match).length })).filter((f) => f.count > 0),
+    [snapshots],
+  );
+  const active = tabs.find((f) => f.key === filter) ?? tabs[0];
+  const visible = useMemo(() => (active ? snapshots.filter(active.match) : []), [snapshots, active]);
+
+  if (error) {
+    return (
+      <Page>
+        <ErrorNote>{error.message}</ErrorNote>
+      </Page>
+    );
+  }
+  if (!data) return null;
+  const { build, project } = data;
+  const reviewable = ["pending", "accepted", "rejected"].includes(build.status);
+  const open = openId === null ? null : (snapshots.find((s) => s.id === openId) ?? null);
+  const imageUrl = (hash: string) => `/img/${project.id}/${hash}`;
+  const thumbUrl = (hash: string | null) => (hash ? imageUrl(hash) : null);
+
+  return (
+    <Page>
+      <BuildHead data={data} reviewable={reviewable} review={review} />
+      <BuildNotes data={data} actionError={actionError} />
 
       <Tabs tabs={tabs} active={active?.key} onSelect={setFilter} />
 

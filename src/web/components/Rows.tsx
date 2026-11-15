@@ -1,12 +1,10 @@
 import { Link } from "wouter";
 import styles from "./Rows.module.css";
 
-/** A bordered list of clickable rows. */
 export function Rows({ children }: { children: React.ReactNode }) {
   return <ul className={styles.rows}>{children}</ul>;
 }
 
-/** One row: a link when `href` is given, otherwise a button. */
 export function Row(props: { href?: string; onClick?: () => void; children: React.ReactNode }) {
   return (
     <li>
@@ -23,7 +21,6 @@ export function Row(props: { href?: string; onClick?: () => void; children: Reac
   );
 }
 
-/** The flexible part of a row: a title with an optional second line. */
 export function RowMain({ title, detail }: { title: React.ReactNode; detail?: React.ReactNode }) {
   return (
     <span className={styles.main}>

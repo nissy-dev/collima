@@ -6,7 +6,6 @@ export function Page({ children }: { children: React.ReactNode }) {
   return <main className={styles.page}>{children}</main>;
 }
 
-/** Where this page sits: links to its ancestors. */
 export function Crumbs({ items }: { items: { href: string; label: string }[] }) {
   return (
     <nav className={styles.crumbs} aria-label="Breadcrumb">
@@ -20,7 +19,6 @@ export function Crumbs({ items }: { items: { href: string; label: string }[] }) 
   );
 }
 
-/** Page title with an optional status, a line of context, and the page's actions. */
 export function PageHead(props: {
   title: React.ReactNode;
   status?: React.ReactNode;

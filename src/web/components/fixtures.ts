@@ -1,4 +1,3 @@
-// Sample data for stories. Images are inline SVGs so stories need no network or backend.
 import type { Snapshot } from "../api";
 
 const svg = (body: string, width = 640, height = 120) =>
@@ -11,7 +10,6 @@ const button = (fill: string, width: number) =>
   `<rect x="24" y="24" width="${width}" height="44" rx="6" fill="${fill}"/>` +
   `<text x="${24 + width / 2}" y="52" fill="#fff" font-family="Helvetica, Arial" font-size="16" text-anchor="middle">Save changes</text>`;
 
-/** Looks up a sample image by the "hash" used in the sample snapshots. */
 export const SAMPLE_IMAGES: Record<string, string> = {
   baseline: svg(button("#1f5fd1", 140)),
   current: svg(button("#0b8a4a", 156)),

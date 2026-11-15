@@ -1,6 +1,5 @@
 import styles from "./SetupSnippet.module.css";
 
-/** Shown once after an MCP token is created: the token and how to give it to an agent. */
 export function McpSnippet({ token, origin }: { token: string; origin: string }) {
   const command = `claude mcp add --transport http vrt ${origin}/mcp \\
   --header "Authorization: Bearer ${token}"`;
@@ -18,7 +17,6 @@ export function McpSnippet({ token, origin }: { token: string; origin: string })
   );
 }
 
-/** Shown once after an upload token is created: the token and how to wire it into CI. */
 export function SetupSnippet({ token, origin }: { token: string; origin: string }) {
   const workflow = `- run: npm run build-storybook
 - uses: nissy-dev/vrt-service@main

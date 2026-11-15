@@ -6,7 +6,6 @@ export interface Tab<K extends string> {
   count: number;
 }
 
-/** Filter tabs with a count each. */
 export function Tabs<K extends string>(props: {
   tabs: Tab<K>[];
   active: K | undefined;

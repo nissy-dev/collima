@@ -103,7 +103,6 @@
   width: auto;
 }
 
-/* Two images in the same grid cell, aligned top-left, so they overlap pixel for pixel. */
 .stack {
   position: relative;
   display: grid;

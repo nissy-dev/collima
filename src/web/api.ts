@@ -115,7 +115,6 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
   return data as T;
 }
 
-/** Fetch a resource; re-fetch every `pollMs` while `shouldPoll(data)` holds. */
 export function useResource<T>(path: string, shouldPoll?: (data: T) => boolean, pollMs = 2500) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
