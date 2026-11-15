@@ -1,0 +1,16 @@
+{
+  "name": "vrt-service-cli",
+  "version": "0.1.0",
+  "description": "Upload a built Storybook to a vrt-service deployment.",
+  "type": "module",
+  "bin": {
+    "vrt": "./vrt.mjs"
+  },
+  "files": [
+    "vrt.mjs"
+  ],
+  "engines": {
+    "node": ">=20.12"
+  },
+  "license": "MIT"
+}
