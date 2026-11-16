@@ -340,7 +340,7 @@ const METHODS = new Map<string, (call: Call) => unknown>([
           ? params.protocolVersion
           : PROTOCOL_VERSIONS[0],
         capabilities: { tools: {} },
-        serverInfo: { name: "vrt-service", version: "0.1.0" },
+        serverInfo: { name: "collima", version: "0.1.0" },
         instructions: INSTRUCTIONS,
       }),
   ],

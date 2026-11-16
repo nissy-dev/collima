@@ -1,7 +1,7 @@
 ---
 
 name: vrt-verify
-description: Proves a vrt-service change works - first with every deterministic check (pnpm verify: Biome, comments, actionlint/zizmor, cccc complexity, types, tests, models, build, audit), then by driving the running app locally and capturing evidence. Use before calling a change done.
+description: Proves a collima change works - first with every deterministic check (pnpm verify: Biome, comments, actionlint/zizmor, cccc complexity, types, tests, models, build, audit), then by driving the running app locally and capturing evidence. Use before calling a change done.
 ---
 
 # Verify

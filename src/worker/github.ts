@@ -40,7 +40,7 @@ async function gh(env: Env, method: string, path: string, body?: unknown): Promi
       authorization: `Bearer ${env.GITHUB_TOKEN}`,
       accept: "application/vnd.github+json",
       "x-github-api-version": "2022-11-28",
-      "user-agent": "vrt-service",
+      "user-agent": "collima",
       ...(body ? { "content-type": "application/json" } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
@@ -93,7 +93,7 @@ export async function reportToGitHub(
     const inProgress = ["uploading", "capturing", "comparing"].includes(build.status);
     if (!build.pr_number || inProgress) return;
 
-    const marker = `<!-- vrt-service:${project.id} -->`;
+    const marker = `<!-- collima:${project.id} -->`;
     const body = commentBody(project, build, counts, url, marker);
     const base = `/repos/${project.repo}/issues`;
     const listRes = await gh(env, "GET", `${base}/${build.pr_number}/comments?per_page=100`);

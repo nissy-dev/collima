@@ -1,7 +1,7 @@
 ---
 
 name: vrt-implement
-description: Implements a vrt-service change against its design doc and ADR sketch, test first, within the repository's lint, complexity and comment rules. Use when writing or changing code in this repository.
+description: Implements a collima change against its design doc and ADR sketch, test first, within the repository's lint, complexity and comment rules. Use when writing or changing code in this repository.
 ---
 
 # Implement

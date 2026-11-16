@@ -1,10 +1,10 @@
 ---
 
 name: vrt-develop
-description: Entry point for any non-trivial change to vrt-service (feature, bug fix, refactor). Runs the phases in order - decide the spec, decide the architecture, implement, verify, review - and routes to the vrt-* skill for each. Use at the start of a task in this repository.
+description: Entry point for any non-trivial change to collima (feature, bug fix, refactor). Runs the phases in order - decide the spec, decide the architecture, implement, verify, review - and routes to the vrt-* skill for each. Use at the start of a task in this repository.
 ---
 
-# Develop a change in vrt-service
+# Develop a change in collima
 
 Open a todo list with these phases, copied verbatim, and work through them in order. Skip a phase
 only when its "skip when" applies, and say so in the final report.

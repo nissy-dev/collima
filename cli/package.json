@@ -1,7 +1,7 @@
 {
-  "name": "vrt-service-cli",
+  "name": "collima-cli",
   "version": "0.1.0",
-  "description": "Upload a built Storybook to a vrt-service deployment.",
+  "description": "Upload a built Storybook to a collima deployment.",
   "type": "module",
   "bin": {
     "vrt": "./vrt.mjs"

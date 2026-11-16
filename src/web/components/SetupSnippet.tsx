@@ -19,7 +19,7 @@ export function McpSnippet({ token, origin }: { token: string; origin: string })
 
 export function SetupSnippet({ token, origin }: { token: string; origin: string }) {
   const workflow = `- run: npm run build-storybook
-- uses: nissy-dev/vrt-service@main
+- uses: nissy-dev/collima@main
   with:
     url: ${origin}
     token: \${{ secrets.VRT_TOKEN }}

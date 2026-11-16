@@ -10,7 +10,7 @@ import { parseArgs } from "node:util";
 const HELP = `Usage: vrt upload <storybook-dir> [options]
 
 Options (each falls back to the environment variable in brackets):
-  --url <url>            URL of your vrt-service deployment            [VRT_URL]
+  --url <url>            URL of your collima deployment            [VRT_URL]
   --token <token>        Project upload token                          [VRT_TOKEN]
   --branch <name>        Branch being tested        (default: detected from CI or git)
   --commit <sha>         Commit being tested        (default: detected from CI or git)
@@ -137,7 +137,7 @@ async function attempt(url, path, init) {
     try {
       data = JSON.parse(text);
     } catch {
-      data = { error: `Unexpected response (HTTP ${res.status}). Is ${url} a vrt-service deployment?` };
+      data = { error: `Unexpected response (HTTP ${res.status}). Is ${url} a collima deployment?` };
     }
     if (res.ok) return { data };
     return {

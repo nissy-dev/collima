@@ -1,7 +1,7 @@
 ---
 
 name: vrt-decide-architecture
-description: Settles the types, function signatures and module boundaries of a vrt-service change before implementing it, compares alternatives, and records the decision as an ADR in docs/adr with the checks that enforce it. Use before code that crosses a module boundary or changes how storage, auth, the pipeline or the API work.
+description: Settles the types, function signatures and module boundaries of a collima change before implementing it, compares alternatives, and records the decision as an ADR in docs/adr with the checks that enforce it. Use before code that crosses a module boundary or changes how storage, auth, the pipeline or the API work.
 ---
 
 # Decide the architecture

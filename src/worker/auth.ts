@@ -172,7 +172,7 @@ export async function githubCallback(c: Ctx): Promise<Response> {
   const headers = {
     authorization: `Bearer ${accessToken}`,
     accept: "application/vnd.github+json",
-    "user-agent": "vrt-service",
+    "user-agent": "collima",
   };
   const userRes = await fetch("https://api.github.com/user", { headers });
   if (!userRes.ok) return c.redirect("/login?error=oauth");

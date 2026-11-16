@@ -107,7 +107,7 @@ describe("protocol", () => {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "vrt-service" },
+        serverInfo: { name: "collima" },
       },
     });
     expect(body.result.instructions).toEqual(expect.any(String));

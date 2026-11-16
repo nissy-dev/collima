@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "vrt-service",
+  "name": "collima",
   "main": "src/worker/index.ts",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
@@ -16,12 +16,12 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "vrt-service",
+      "database_name": "collima",
       "migrations_dir": "migrations"
     }
   ],
 
-  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "vrt-service" }],
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "collima" }],
 
   "browser": { "binding": "BROWSER" },
 

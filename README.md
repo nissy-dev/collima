@@ -1,9 +1,9 @@
-# vrt-service
+# collima
 
 A review site for Storybook visual regression tests that runs entirely in your own Cloudflare account.
 CI uploads a built Storybook; the service takes the screenshots, compares them with a baseline, and lets you review and accept the differences in the browser.
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/nissy-dev/vrt-service)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/nissy-dev/collima)
 
 > [!WARNING]
 > This is an early implementation that has not run on Cloudflare yet. See [Current state](#current-state).
@@ -81,9 +81,9 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npm run build-storybook
-      - uses: nissy-dev/vrt-service@main
+      - uses: nissy-dev/collima@main
         with:
-          url: https://vrt-service.<your-subdomain>.workers.dev
+          url: https://collima.<your-subdomain>.workers.dev
           token: ${{ secrets.VRT_TOKEN }}
           storybook-dir: storybook-static
           # viewports: "375,1280"
@@ -125,7 +125,7 @@ What you pay for is, in practice, the time browsers are open and the data stored
 
 These numbers assume Workers Paid ($5 a month) and **one second of browser time per snapshot**. Locally, this repository's own Storybook needed about 0.3 seconds per snapshot; it has not been measured on Cloudflare.
 
-| Snapshots per month | Chromatic (list price, November 2026)           | vrt-service (estimate)                          |
+| Snapshots per month | Chromatic (list price, November 2026)           | collima (estimate)                              |
 | ------------------- | ----------------------------------------------- | ----------------------------------------------- |
 | 35,000              | $179 (Starter)                                  | about $5 (about 10 browser hours, all included) |
 | 85,000              | $399 (Pro)                                      | about $6 (about 14 extra hours × $0.09)         |
@@ -185,7 +185,7 @@ Authenticate with an **MCP token** (`vrt_mcp_...`), sent as a bearer token. Sign
 For example, with Claude Code:
 
 ```sh
-claude mcp add --transport http vrt https://vrt-service.<your-subdomain>.workers.dev/mcp \
+claude mcp add --transport http vrt https://collima.<your-subdomain>.workers.dev/mcp \
   --header "Authorization: Bearer $VRT_MCP_TOKEN"
 ```
 
@@ -196,7 +196,7 @@ Or in the configuration of any client that supports remote servers:
   "mcpServers": {
     "vrt": {
       "type": "http",
-      "url": "https://vrt-service.<your-subdomain>.workers.dev/mcp",
+      "url": "https://collima.<your-subdomain>.workers.dev/mcp",
       "headers": { "Authorization": "Bearer ${VRT_MCP_TOKEN}" }
     }
   }
@@ -270,11 +270,11 @@ The components of the review UI (`src/web/components`, CSS Modules) have Storybo
 
 ```sh
 pnpm storybook          # open the Storybook
-pnpm dev                # in another terminal: start vrt-service, create a project, copy its token
+pnpm dev                # in another terminal: start collima, create a project, copy its token
 VRT_URL=http://localhost:5173 VRT_TOKEN=vrt_... pnpm vrt   # build the Storybook and upload it
 ```
 
-CI (`.github/workflows/ci.yml`) does the same against a deployed vrt-service once the repository variable `VRT_URL` and the secret `VRT_TOKEN` are set.
+CI (`.github/workflows/ci.yml`) does the same against a deployed collima once the repository variable `VRT_URL` and the secret `VRT_TOKEN` are set.
 
 ## Current state
 

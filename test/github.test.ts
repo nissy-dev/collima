@@ -144,7 +144,7 @@ describe("reportToGitHub", () => {
       "POST /repos/acme/app/issues/7/comments",
     ]);
     const body = calls[2]!.body!.body as string;
-    expect(body).toContain("<!-- vrt-service:demo -->");
+    expect(body).toContain("<!-- collima:demo -->");
     expect(body).toContain("**3 changes to review**");
     expect(body).toContain(`[Review build #4](${URL_})`);
     expect(body).toContain("`0123456`");
@@ -156,8 +156,8 @@ describe("reportToGitHub", () => {
   it("updates its own comment instead of adding another", async () => {
     existingComments = [
       { id: 1, body: "LGTM" },
-      { id: 2, body: "<!-- vrt-service:other -->\nanother project" },
-      { id: 3, body: "<!-- vrt-service:demo -->\nold result" },
+      { id: 2, body: "<!-- collima:other -->\nanother project" },
+      { id: 3, body: "<!-- collima:demo -->\nold result" },
     ];
     await reportToGitHub(
       env,

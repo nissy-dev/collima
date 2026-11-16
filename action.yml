@@ -1,11 +1,11 @@
-name: Upload Storybook to vrt-service
-description: Upload a built Storybook to your vrt-service deployment and wait for the visual test result.
+name: Upload Storybook to collima
+description: Upload a built Storybook to your collima deployment and wait for the visual test result.
 branding:
   icon: eye
   color: purple
 inputs:
   url:
-    description: URL of your vrt-service deployment.
+    description: URL of your collima deployment.
     required: true
   token:
     description: Project upload token.

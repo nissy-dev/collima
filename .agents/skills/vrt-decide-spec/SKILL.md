@@ -1,7 +1,7 @@
 ---
 
 name: vrt-decide-spec
-description: Decides what to build in vrt-service and records it as a design doc in docs/design, with the feature map (spec/features.ts) and state models (spec/) updated first. Use when a change adds or changes a feature, route, MCP tool, build state or limit.
+description: Decides what to build in collima and records it as a design doc in docs/design, with the feature map (spec/features.ts) and state models (spec/) updated first. Use when a change adds or changes a feature, route, MCP tool, build state or limit.
 ---
 
 # Decide the spec

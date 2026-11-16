@@ -1,6 +1,6 @@
 {
-  "name": "vrt-service-test",
+  "name": "collima-test",
   "compatibility_date": "2026-11-01",
-  "d1_databases": [{ "binding": "DB", "database_name": "vrt-service-test", "database_id": "test" }],
-  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "vrt-service-test" }]
+  "d1_databases": [{ "binding": "DB", "database_name": "collima-test", "database_id": "test" }],
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "collima-test" }]
 }
