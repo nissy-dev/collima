@@ -45,7 +45,11 @@ const json = (res: Response) => res.json() as Promise<Json>;
 describe("sessions", () => {
   it("reports nobody signed in, and there is no password login", async () => {
     const me = await json(await call(t, "/api/me"));
-    expect(me).toEqual({ identity: null, auth: { github: false, access: false, dev: false } });
+    expect(me).toEqual({
+      identity: null,
+      auth: { github: false, access: false, dev: false },
+      updateAvailable: false,
+    });
     expect((await call(t, "/api/auth/login", { method: "POST", body: { token: "x" } })).status).toBe(401);
   });
 

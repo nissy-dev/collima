@@ -3,6 +3,7 @@ import { api, type Me } from "../api";
 import { Button, ButtonLink } from "../components/Button";
 import { ErrorNote } from "../components/ErrorNote";
 import { Muted } from "../components/Text";
+import { UpdateNote } from "../components/UpdateNote";
 import styles from "./LoginPage.module.css";
 
 const LOGIN_ERRORS: Record<string, string> = {
@@ -29,6 +30,7 @@ export function LoginPage({ me, onDone }: { me: Me; onDone: () => void }) {
 
   return (
     <main className={styles.login}>
+      <UpdateNote available={me.updateAvailable} compact />
       <h1>Visual tests</h1>
       <Muted as="p">Sign in to review screenshots.</Muted>
       {error && <ErrorNote>{error}</ErrorNote>}

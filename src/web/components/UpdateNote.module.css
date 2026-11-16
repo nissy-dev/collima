@@ -1,0 +1,12 @@
+.note {
+  margin: 12px 24px;
+  padding: 10px 14px;
+  background: var(--paper);
+  border-left: 3px solid var(--wait);
+  border-radius: 0 var(--radius) var(--radius) 0;
+}
+
+.compact {
+  margin-right: 0;
+  margin-left: 0;
+}

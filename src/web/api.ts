@@ -15,6 +15,7 @@ export type SnapshotStatus = "queued" | "captured" | "unchanged" | "changed" | "
 export interface Me {
   identity: { sub: string; name: string; provider: string } | null;
   auth: { github: boolean; access: boolean; dev: boolean };
+  updateAvailable: boolean;
 }
 
 export interface McpToken {

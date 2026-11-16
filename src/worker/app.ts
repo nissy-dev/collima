@@ -14,6 +14,7 @@ import { browserMsToday, limits } from "./limits";
 import { MCP_TOKEN_PREFIX, mcp } from "./mcp";
 import { buildUrl, countSnapshots, getBuild, isReviewable, reviewSnapshots } from "./pipeline";
 import { getManifest, IMAGE_KINDS, type ImageKind, keys, type Manifest, storybookToken } from "./storage";
+import { templateUpdateAvailable } from "./template-update";
 import { contentTypeFor, now, randomHex, safeEqual, sha256Hex } from "./util";
 
 type App = AppEnv;
@@ -39,7 +40,11 @@ function publicOrigin(env: Env, req: Request): string {
 
 app.get("/api/me", async (c) => {
   const identity = await resolveIdentity(c);
-  return c.json({ identity, auth: authModes(c.env, c.req.url) });
+  return c.json({
+    identity,
+    auth: authModes(c.env, c.req.url),
+    updateAvailable: await templateUpdateAvailable(c.env),
+  });
 });
 
 app.post("/api/auth/dev", async (c) => {

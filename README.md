@@ -97,6 +97,21 @@ node cli/vrt.mjs upload storybook-static --url https://... --token vrt_... --bra
 
 The exit code is `0` when nothing changed or every change is accepted, `1` when changes wait for a review or were rejected, and `2` when the build failed.
 
+## Updating a deployment
+
+The Deploy button is only for the first deployment. Pressing it again creates a second Worker and an empty database.
+
+Fixes are committed to this repository's `main`. A deployment built with `pnpm deploy` records the template commit it contains. When this repository's `main` moves on, the deployment shows a notice. It does not show one when the template repository cannot be read, or when the deployment's history does not contain the template.
+
+To take the fixes, add this repository once and merge it. Pushing deploys the same Worker, and the deploy command applies new D1 migrations. Keep this deployment's Worker name, database id and bucket name in `wrangler.jsonc`.
+
+```sh
+git remote add upstream https://github.com/nissy-dev/collima.git
+git fetch upstream
+git merge upstream/main
+git push
+```
+
 ## How the baseline is chosen
 
 - The baseline of a build is the newest earlier build that passed or was accepted, on the **same branch** or on the **base branch** (the target of the pull request; the project's default branch if there is none).
@@ -283,6 +298,7 @@ Locally (`pnpm dev`), with this repository's own Storybook, the following has be
 
 - Browser Rendering on Cloudflare: that it works, how fast it is, and what it really costs. The cost table is an estimate.
 - Deploying with the Deploy to Cloudflare button, including the D1 migrations.
+- The template update notice against the live repository. The tests use a stand-in, and the notice stays hidden while this repository is private.
 - GitHub reporting, GitHub sign-in, Cloudflare Access, the daily browser budget, the concurrent browser limit and the stopping of outdated builds are covered by the automated tests only, not against the real services.
 - The MCP endpoint is covered by the automated tests only; it has not been connected to an MCP client.
 - A hosted Storybook is served with the CSP `sandbox` directive, so `localStorage` and similar APIs are not available in it. The Storybook 10 UI works, but addons or stories that depend on `localStorage` may not.

@@ -39,6 +39,8 @@
   "vars": {
     // Public origin of this deployment. Leave empty to use the origin of the incoming request.
     "PUBLIC_URL": "",
+    // Template commit this deployment contains. `pnpm deploy` sets it; empty hides the update notice.
+    "TEMPLATE_REVISION": "",
     // Capture speed: browsers per build x pages per browser run in parallel.
     // Pages cost nothing extra; browsers do once more than 10 are open at the same time.
     "CAPTURE_BROWSERS": "2",

@@ -18,6 +18,7 @@ new record and set the old one's status to `Superseded by NNNN`.
 ## Design docs
 
 - [0001. Store each build's images under the build](design/0001-per-build-images.md)
+- [0002. Tell a deployment when the template has a newer commit](design/0002-template-update-notice.md)
 
 ## ADRs
 
@@ -28,3 +29,4 @@ new record and set the old one's status to `Superseded by NNNN`.
 - [0005. Model state machines and the feature map in TypeScript](adr/0005-models-in-typescript.md)
 - [0006. Prefer deterministic checks to review and comments](adr/0006-deterministic-checks.md)
 - [0007. Store each build's images under the build](adr/0007-per-build-image-storage.md)
+- [0008. Record the template commit at deploy and compare it when the UI is opened](adr/0008-template-update-notice.md)

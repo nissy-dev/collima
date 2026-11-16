@@ -33,7 +33,12 @@ const ci = (what: string, route: Feature["route"], step?: Op["type"]): Feature =
 
 /** Every route the Worker serves, and exactly who it must let in. */
 export const FEATURES: Feature[] = [
-  { what: "See who is signed in and how to sign in", who: "Anyone", route: "GET /api/me", access: "public" },
+  {
+    what: "See who is signed in, how to sign in, and whether a template update is available",
+    who: "Anyone",
+    route: "GET /api/me",
+    access: "public",
+  },
   { what: "Start signing in with GitHub", who: "Anyone", route: "GET /auth/github", access: "public" },
   {
     what: "Finish signing in with GitHub",

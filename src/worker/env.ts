@@ -7,6 +7,7 @@ export interface Env {
   CAPTURE_WORKFLOW: Workflow<CaptureParams>;
 
   PUBLIC_URL?: string;
+  TEMPLATE_REVISION?: string;
   DEV_USER?: string;
   CAPTURE_BROWSERS?: string;
   CAPTURE_PAGES?: string;

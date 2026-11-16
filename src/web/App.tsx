@@ -4,6 +4,7 @@ import { api, type Me, useResource } from "./api";
 import { Button } from "./components/Button";
 import { Page } from "./components/Page";
 import { Muted } from "./components/Text";
+import { UpdateNote } from "./components/UpdateNote";
 import { BuildPage } from "./pages/BuildPage";
 import { LoginPage } from "./pages/LoginPage";
 import { ProjectPage } from "./pages/ProjectPage";
@@ -35,6 +36,7 @@ export function App() {
           </Button>
         )}
       </header>
+      <UpdateNote available={me.updateAvailable} />
       <Switch>
         <Route path="/" component={ProjectsPage} />
         <Route path="/projects/:id">{(p) => <ProjectPage id={p.id} />}</Route>
