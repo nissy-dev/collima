@@ -15,6 +15,7 @@ export interface Env {
   MAX_SNAPSHOTS_PER_BUILD?: string;
   MAX_BUILD_MB?: string;
   RETENTION_DAYS?: string;
+  BRANCH_IDLE_DAYS?: string;
 
   GITHUB_TOKEN?: string;
   GITHUB_CLIENT_ID?: string;
@@ -101,6 +102,7 @@ export interface SnapshotRow {
   baseline_hash: string | null;
   diff_hash: string | null;
   diff_pixels: number | null;
+  copy_from: number | null;
   review: "accepted" | "rejected" | null;
   reviewed_by: string | null;
   reviewed_at: number | null;

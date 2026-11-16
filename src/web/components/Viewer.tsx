@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { Snapshot } from "../api";
+import type { ImageKind, Snapshot } from "../api";
 import { Button } from "./Button";
 import { cx } from "./cx";
 import { ErrorNote } from "./ErrorNote";
@@ -23,14 +23,14 @@ function Figure({ caption, children }: { caption: string; children: React.ReactN
   );
 }
 
-type ImageUrl = (hash: string) => string;
+type ImageUrl = (snapshotId: number, kind: ImageKind) => string;
 
 function Uncompared({ snapshot: s, imageUrl }: { snapshot: Snapshot; imageUrl: ImageUrl }) {
-  const hash = s.image ?? s.baseline;
-  if (!hash) return <p className={styles.detail}>Not captured yet.</p>;
+  if (!s.image && !s.baseline) return <p className={styles.detail}>Not captured yet.</p>;
+  const src = imageUrl(s.id, s.image ? "current" : "baseline");
   return (
     <Figure caption={s.status === "removed" ? "Baseline (story no longer exists)" : "This build"}>
-      <img className={styles.shot} src={imageUrl(hash)} alt={`${s.title} ${s.name}`} />
+      <img className={styles.shot} src={src} alt={`${s.title} ${s.name}`} />
     </Figure>
   );
 }
@@ -106,11 +106,11 @@ function Stage({
   if (s.status === "error") return <ErrorNote>This story failed to render: {s.error}</ErrorNote>;
   if (s.status !== "changed" || !s.baseline || !s.image)
     return <Uncompared snapshot={s} imageUrl={imageUrl} />;
-  const baseline = imageUrl(s.baseline);
-  const image = imageUrl(s.image);
+  const baseline = imageUrl(s.id, "baseline");
+  const image = imageUrl(s.id, "current");
   if (mode === "side") return <SideBySide baseline={baseline} image={image} />;
   if (mode === "swipe") return <Swipe baseline={baseline} image={image} />;
-  return <Highlight snapshot={s} image={image} diff={s.diff ? imageUrl(s.diff) : undefined} />;
+  return <Highlight snapshot={s} image={image} diff={s.diff ? imageUrl(s.id, "diff") : undefined} />;
 }
 
 function ReviewButtons({

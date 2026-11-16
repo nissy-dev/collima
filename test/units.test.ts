@@ -47,8 +47,9 @@ describe("util", () => {
 describe("storage", () => {
   it("keeps the objects of different projects apart", () => {
     expect(keys.file("demo", "abc")).toBe("files/demo/abc");
-    expect(keys.image("demo", "abc")).toBe("images/demo/abc.png");
+    expect(keys.snapshotImage("b1", 7, "diff")).toBe("builds/b1/snapshots/7/diff.png");
     expect(keys.manifest("b1")).toBe("builds/b1/manifest.json");
+    expect(keys.manifest("b1").startsWith(keys.buildPrefix("b1"))).toBe(true);
   });
 
   it("derives a different Storybook token per build, per purpose and per signing key", async () => {
@@ -75,16 +76,24 @@ describe("limits", () => {
       maxSnapshotsPerBuild: 5000,
       maxBuildBytes: 300 * 1024 * 1024,
       retentionDays: 30,
+      branchIdleDays: 7,
     });
   });
 
   it("reads the configured values", () => {
-    const env = { CAPTURE_BROWSERS: "4", CAPTURE_PAGES: "6", MAX_BUILD_MB: "50", RETENTION_DAYS: "7" } as Env;
+    const env = {
+      CAPTURE_BROWSERS: "4",
+      CAPTURE_PAGES: "6",
+      MAX_BUILD_MB: "50",
+      RETENTION_DAYS: "7",
+      BRANCH_IDLE_DAYS: "14",
+    } as Env;
     expect(limits(env)).toMatchObject({
       browsers: 4,
       pages: 6,
       maxBuildBytes: 50 * 1024 * 1024,
       retentionDays: 7,
+      branchIdleDays: 14,
     });
   });
 

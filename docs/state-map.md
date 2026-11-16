@@ -1,0 +1,69 @@
+# State map and feature map
+
+Generated from `spec/` by `pnpm test`. Do not edit: change `spec/build-lifecycle.ts` or
+`spec/features.ts` and run `pnpm test -u`.
+
+## The life of a build
+
+Every way the status of one build can change, and who causes it.
+
+```mermaid
+stateDiagram-v2
+  accepted --> pending: Reviewer: undo
+  accepted --> rejected: Reviewer: reject
+  capturing --> comparing: Workflow: baseline
+  capturing --> failed: CI: finalize a newer build
+  comparing --> failed: CI: finalize a newer build
+  comparing --> passed: Workflow: finish, same
+  comparing --> pending: Workflow: finish, changed / Workflow: finish, new
+  [*] --> uploading: CI: create
+  pending --> accepted: Reviewer: accept
+  pending --> rejected: Reviewer: reject
+  rejected --> accepted: Reviewer: accept
+  rejected --> pending: Reviewer: undo
+  uploading --> capturing: CI: finalize
+```
+
+The model behind this picture (`spec/build-lifecycle.ts`) is checked in every order in which CI,
+the capture workflow and reviewers can act on the builds of a branch. In each reachable state:
+
+- a build replaced by a newer one stays failed
+- only a build replaced by a newer one fails
+- a build never gets more than one workflow
+- a workflow that is over does not leave its build in progress
+- a baseline is an earlier build that was passed or accepted
+- once reviews are answered, the status follows from the comparison and the verdict
+
+and from every state, every build can still reach a final status.
+
+`test/state-map.test.ts` replays every transition of the model against the real Worker.
+
+## Who can do what
+
+Every route of the Worker. `test/features.test.ts` checks that no route is missing here and that
+each one turns away every caller not named for it.
+
+| Who             | What                                                           | Route                                 | Lets in                                |
+| --------------- | -------------------------------------------------------------- | ------------------------------------- | -------------------------------------- |
+| Anyone          | See who is signed in and how to sign in                        | `GET /api/me`                         | anyone                                 |
+| Anyone          | Start signing in with GitHub                                   | `GET /auth/github`                    | anyone                                 |
+| Anyone          | Finish signing in with GitHub                                  | `GET /auth/github/callback`           | anyone                                 |
+| Anyone          | Sign in as the local developer (localhost only)                | `POST /api/auth/dev`                  | anyone                                 |
+| Anyone          | Sign out                                                       | `POST /api/auth/logout`               | anyone                                 |
+| CI              | Declare the files of a Storybook build                         | `POST /api/ci/builds`                 | upload token                           |
+| CI              | Upload one file of the build                                   | `PUT /api/ci/builds/:id/files/:hash`  | upload token                           |
+| CI              | Start capturing the build                                      | `POST /api/ci/builds/:id/finalize`    | upload token                           |
+| CI              | Wait for the result of the build                               | `GET /api/ci/builds/:id`              | upload token                           |
+| Capture browser | Browse or capture the Storybook of a build                     | `GET /_sb/:buildId/:token/*`          | whoever has the build's Storybook link |
+| Reviewer        | Look at a screenshot or a diff                                 | `GET /img/:buildId/:snapshotId/:kind` | signed-in user                         |
+| Reviewer        | List the projects                                              | `GET /api/projects`                   | signed-in user                         |
+| Reviewer        | Create a project and its upload token                          | `POST /api/projects`                  | signed-in user                         |
+| Reviewer        | Replace the upload token of a project                          | `POST /api/projects/:id/token`        | signed-in user                         |
+| Reviewer        | List the builds of a project                                   | `GET /api/projects/:id`               | signed-in user                         |
+| Reviewer        | Open the latest Storybook of a branch                          | `GET /api/projects/:id/storybook`     | signed-in user                         |
+| Reviewer        | See a build and its snapshots                                  | `GET /api/builds/:id`                 | signed-in user                         |
+| Reviewer        | Accept, reject or undo                                         | `POST /api/builds/:id/review`         | signed-in user                         |
+| Reviewer        | List the MCP tokens                                            | `GET /api/tokens`                     | signed-in user                         |
+| Reviewer        | Create an MCP token                                            | `POST /api/tokens`                    | signed-in user                         |
+| Reviewer        | Revoke an MCP token                                            | `DELETE /api/tokens/:id`              | signed-in user                         |
+| Agent           | Read builds and screenshots, and review if the token allows it | `POST /mcp`                           | MCP token                              |

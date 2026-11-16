@@ -5,6 +5,8 @@ function int(value: string | undefined, fallback: number, min: number, max: numb
   return Number.isFinite(n) && n >= min ? Math.min(n, max) : fallback;
 }
 
+export const DAY_MS = 24 * 60 * 60 * 1000;
+
 export function limits(env: Env) {
   return {
     browsers: int(env.CAPTURE_BROWSERS, 2, 1, 64),
@@ -16,6 +18,8 @@ export function limits(env: Env) {
     maxSnapshotsPerBuild: int(env.MAX_SNAPSHOTS_PER_BUILD, 5000, 1, 100_000),
     maxBuildBytes: int(env.MAX_BUILD_MB, 300, 1, 10_000) * 1024 * 1024,
     retentionDays: int(env.RETENTION_DAYS, 30, 1, 3650),
+    /** A branch with no build for this long is deleted, whatever its commits. */
+    branchIdleDays: int(env.BRANCH_IDLE_DAYS, 7, 1, 3650),
   };
 }
 

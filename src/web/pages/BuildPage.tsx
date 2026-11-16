@@ -1,6 +1,14 @@
 import { useCallback, useMemo, useState } from "react";
 import { Link } from "wouter";
-import { api, type BuildDetail, inProgress, type Snapshot, timeAgo, useResource } from "../api";
+import {
+  api,
+  type BuildDetail,
+  type ImageKind,
+  inProgress,
+  type Snapshot,
+  timeAgo,
+  useResource,
+} from "../api";
 import { Button, ButtonLink } from "../components/Button";
 import { SnapshotChip, StatusChip } from "../components/Chip";
 import { ErrorNote } from "../components/ErrorNote";
@@ -148,11 +156,14 @@ export function BuildPage({ id }: { id: string }) {
     );
   }
   if (!data) return null;
-  const { build, project } = data;
+  const { build } = data;
   const reviewable = ["pending", "accepted", "rejected"].includes(build.status);
   const open = openId === null ? null : (snapshots.find((s) => s.id === openId) ?? null);
-  const imageUrl = (hash: string) => `/img/${project.id}/${hash}`;
-  const thumbUrl = (hash: string | null) => (hash ? imageUrl(hash) : null);
+  const imageUrl = (snapshotId: number, kind: ImageKind) => `/img/${build.id}/${snapshotId}/${kind}`;
+  const thumbUrl = (s: Snapshot) => {
+    if (s.image) return imageUrl(s.id, "current");
+    return s.baseline ? imageUrl(s.id, "baseline") : null;
+  };
 
   return (
     <Page>
@@ -164,7 +175,7 @@ export function BuildPage({ id }: { id: string }) {
       <Rows>
         {visible.map((s) => (
           <Row key={s.id} onClick={() => setOpenId(s.id)}>
-            <Thumb src={thumbUrl(s.image ?? s.baseline)} />
+            <Thumb src={thumbUrl(s)} />
             <RowMain title={s.name} detail={s.title} />
             <Muted numeric>{s.viewport}px</Muted>
             <SnapshotChip snapshot={s} />

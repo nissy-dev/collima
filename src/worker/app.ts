@@ -13,7 +13,7 @@ import type { ApiTokenRow, BuildRow, Env, ProjectRow, SnapshotRow } from "./env"
 import { browserMsToday, limits } from "./limits";
 import { MCP_TOKEN_PREFIX, mcp } from "./mcp";
 import { buildUrl, countSnapshots, getBuild, isReviewable, reviewSnapshots } from "./pipeline";
-import { getManifest, keys, type Manifest, storybookToken } from "./storage";
+import { getManifest, IMAGE_KINDS, type ImageKind, keys, type Manifest, storybookToken } from "./storage";
 import { contentTypeFor, now, randomHex, safeEqual, sha256Hex } from "./util";
 
 type App = AppEnv;
@@ -361,10 +361,15 @@ const requireUser = createMiddleware<App>(async (c, next) => {
 });
 
 app.use("/img/*", requireUser);
-app.get("/img/:projectId/:hash", async (c) => {
-  const { projectId, hash } = c.req.param();
-  if (!HASH_RE.test(hash)) return c.text("Not found", 404);
-  const obj = await c.env.BUCKET.get(keys.image(projectId, hash));
+app.get("/img/:buildId/:snapshotId/:kind", async (c) => {
+  const { buildId, snapshotId, kind } = c.req.param();
+  if (!/^\d+$/.test(snapshotId) || !IMAGE_KINDS.includes(kind as ImageKind)) return c.text("Not found", 404);
+  const id = Number(snapshotId);
+  const exists = await c.env.DB.prepare("SELECT 1 FROM snapshots WHERE id = ? AND build_id = ?")
+    .bind(id, buildId)
+    .first();
+  if (!exists) return c.text("Not found", 404);
+  const obj = await c.env.BUCKET.get(keys.snapshotImage(buildId, id, kind as ImageKind));
   if (!obj) return c.text("Not found", 404);
   return new Response(obj.body, {
     headers: {

@@ -7,8 +7,10 @@ import {
   captureBatch,
   chooseBaseline,
   compareBatch,
+  copyRemovedBatch,
   failBuild,
   finishBuild,
+  markRemoved,
   planSnapshots,
   reportStarted,
 } from "./pipeline";
@@ -54,6 +56,12 @@ export async function runCapture(env: Env, buildId: string, step: WorkflowStep):
     for (let i = 0; ; i++) {
       const remaining = await step.do(`compare ${i}`, () => compareBatch(env, buildId));
       if (remaining === 0) break;
+    }
+
+    await step.do("mark removed", () => markRemoved(env, buildId));
+    for (let i = 0; ; i++) {
+      const copied = await step.do(`copy removed ${i}`, () => copyRemovedBatch(env, buildId));
+      if (copied === 0) break;
     }
 
     await step.do("finish", async () => {

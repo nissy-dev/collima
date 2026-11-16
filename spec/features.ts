@@ -61,7 +61,7 @@ export const FEATURES: Feature[] = [
     access: "link",
   },
 
-  reviewer("Look at a screenshot or a diff", "GET /img/:projectId/:hash"),
+  reviewer("Look at a screenshot or a diff", "GET /img/:buildId/:snapshotId/:kind"),
   reviewer("List the projects", "GET /api/projects"),
   reviewer("Create a project and its upload token", "POST /api/projects"),
   reviewer("Replace the upload token of a project", "POST /api/projects/:id/token"),

@@ -218,7 +218,8 @@ const TOOLS: Tool[] = [
 
       const hashes = {
         current: snapshot.image_hash,
-        baseline: snapshot.baseline_hash,
+        // An unchanged snapshot's baseline is its current image, which is not stored twice.
+        baseline: snapshot.status === "unchanged" ? null : snapshot.baseline_hash,
         diff: snapshot.diff_hash,
       };
       const wanted = Array.isArray(args.images) && args.images.length > 0 ? args.images : Object.keys(hashes);
@@ -232,7 +233,7 @@ const TOOLS: Tool[] = [
       for (const kind of ["current", "baseline", "diff"] as const) {
         const hash = hashes[kind];
         if (!wanted.includes(kind) || !hash) continue;
-        const object = await env.BUCKET.get(keys.image(build.project_id, hash));
+        const object = await env.BUCKET.get(keys.snapshotImage(build.id, snapshot.id, kind));
         if (!object) {
           content.push(...text(`${kind}: the image is no longer stored.`));
         } else if (object.size > MAX_INLINE_IMAGE_BYTES) {

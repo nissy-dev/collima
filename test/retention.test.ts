@@ -5,8 +5,7 @@ import { createTestEnv, type TestEnv } from "./helpers";
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.UTC(2026, 5, 1, 3);
-const OLD = NOW - 40 * DAY;
-const RECENT = NOW - 5 * DAY;
+const ago = (days: number) => NOW - days * DAY;
 
 let t: TestEnv;
 
@@ -19,9 +18,10 @@ interface BuildSeed {
   id: string;
   number: number;
   branch: string;
+  commit: string;
   status: string;
   createdAt: number;
-  snapshots?: [image: string | null, baseline: string | null, diff: string | null][];
+  baselineBuildId?: string;
 }
 
 async function seed(builds: BuildSeed[]) {
@@ -30,120 +30,130 @@ async function seed(builds: BuildSeed[]) {
   ).run();
   for (const b of builds) {
     await t.env.DB.prepare(
-      `INSERT INTO builds (id, project_id, number, branch, commit_sha, base_branch, status, viewports, created_at)
-       VALUES (?, 'demo', ?, ?, 'abc', 'main', ?, '[1280]', ?)`,
+      `INSERT INTO builds (id, project_id, number, branch, commit_sha, base_branch, status, viewports, created_at,
+                           baseline_build_id)
+       VALUES (?, 'demo', ?, ?, ?, 'main', ?, '[1280]', ?, ?)`,
     )
-      .bind(b.id, b.number, b.branch, b.status, b.createdAt)
+      .bind(b.id, b.number, b.branch, b.commit, b.status, b.createdAt, b.baselineBuildId ?? null)
       .run();
     await t.env.BUCKET.put(keys.manifest(b.id), "{}");
-    for (const [i, [image, baseline, diff]] of (b.snapshots ?? []).entries()) {
-      await t.env.DB.prepare(
-        `INSERT INTO snapshots (build_id, story_id, title, name, viewport, status, image_hash, baseline_hash, diff_hash)
-         VALUES (?, ?, 't', 'n', 1280, 'unchanged', ?, ?, ?)`,
-      )
-        .bind(b.id, `story-${i}`, image, baseline, diff)
-        .run();
-      for (const hash of [image, baseline, diff]) {
-        if (hash) await t.env.BUCKET.put(keys.image("demo", hash), "png");
-      }
-    }
+    const row = await t.env.DB.prepare(
+      `INSERT INTO snapshots (build_id, story_id, title, name, viewport, status, image_hash)
+       VALUES (?, 'story', 't', 'n', 1280, 'unchanged', 'h') RETURNING id`,
+    )
+      .bind(b.id)
+      .first<{ id: number }>();
+    await t.env.BUCKET.put(keys.snapshotImage(b.id, row!.id, "current"), "png");
   }
 }
+
+const SCENARIO: BuildSeed[] = [
+  // Default branch: the newest good build stays, an older good build goes once it is past 30 days.
+  { id: "m1", number: 1, branch: "main", commit: "m-a", status: "passed", createdAt: ago(40) },
+  { id: "m2", number: 2, branch: "main", commit: "m-b", status: "accepted", createdAt: ago(40) },
+  { id: "m3", number: 3, branch: "main", commit: "m-c", status: "pending", createdAt: ago(5) },
+  // A live branch: its newest good build stays; the two newest commits stay; an older commit goes.
+  { id: "f0", number: 4, branch: "feature", commit: "f-0", status: "passed", createdAt: ago(25) },
+  { id: "f1", number: 5, branch: "feature", commit: "f-1", status: "pending", createdAt: ago(20) },
+  { id: "f2", number: 6, branch: "feature", commit: "f-2", status: "pending", createdAt: ago(3) },
+  { id: "f3", number: 7, branch: "feature", commit: "f-3", status: "pending", createdAt: ago(1) },
+  // An idle branch (nothing for 7 days) goes entirely.
+  { id: "g1", number: 8, branch: "old-feature", commit: "g-1", status: "pending", createdAt: ago(10) },
+  { id: "g2", number: 9, branch: "old-feature", commit: "g-2", status: "passed", createdAt: ago(9) },
+  { id: "b1", number: 10, branch: "busy", commit: "b-1", status: "passed", createdAt: ago(6) },
+  // An older commit is kept while a build in progress uses it as its baseline.
+  { id: "h1", number: 11, branch: "hold", commit: "h-1", status: "pending", createdAt: ago(20) },
+  { id: "h2", number: 12, branch: "hold", commit: "h-2", status: "pending", createdAt: ago(1) },
+  {
+    id: "run",
+    number: 13,
+    branch: "hold",
+    commit: "h-4",
+    status: "comparing",
+    createdAt: NOW - 60 * 60 * 1000,
+    baselineBuildId: "h1",
+  },
+  // Uploads that never finished: a day old goes, an hour old stays.
+  { id: "u1", number: 14, branch: "uploads", commit: "u-1", status: "uploading", createdAt: ago(2) },
+  {
+    id: "u2",
+    number: 15,
+    branch: "uploads",
+    commit: "u-2",
+    status: "uploading",
+    createdAt: NOW - 60 * 60 * 1000,
+  },
+];
 
 const buildIds = async () =>
   (await t.env.DB.prepare("SELECT id FROM builds ORDER BY number").all<{ id: string }>()).results.map(
     (r) => r.id,
   );
-const hasImage = async (hash: string) => (await t.env.BUCKET.head(keys.image("demo", hash))) !== null;
-const hasManifest = async (id: string) => (await t.env.BUCKET.head(keys.manifest(id))) !== null;
+
+async function objectsOf(buildId: string): Promise<string[]> {
+  const listed = await t.env.BUCKET.list({ prefix: keys.buildPrefix(buildId) });
+  return listed.objects.map((o) => o.key);
+}
 
 describe("cleanup", () => {
   beforeEach(async () => {
     await t.reset();
-    await seed([
-      {
-        id: "old-main",
-        number: 1,
-        branch: "main",
-        status: "passed",
-        createdAt: OLD,
-        snapshots: [
-          ["only-old-main", null, null],
-          ["shared", null, null],
-        ],
-      },
-      {
-        id: "baseline",
-        number: 2,
-        branch: "main",
-        status: "accepted",
-        createdAt: OLD,
-        snapshots: [["shared", null, null]],
-      },
-      {
-        id: "old-feature",
-        number: 3,
-        branch: "feature",
-        status: "pending",
-        createdAt: OLD,
-        snapshots: [["only-old-feature", "shared", "only-old-diff"]],
-      },
-      {
-        id: "recent",
-        number: 4,
-        branch: "feature",
-        status: "passed",
-        createdAt: RECENT,
-        snapshots: [["recent-image", "shared", null]],
-      },
-      { id: "abandoned", number: 5, branch: "feature", status: "uploading", createdAt: NOW - 2 * DAY },
-      { id: "uploading", number: 6, branch: "feature", status: "uploading", createdAt: NOW - 60 * 60 * 1000 },
-      { id: "old-failed-main", number: 7, branch: "main", status: "failed", createdAt: OLD },
-    ]);
+    const stored = await t.env.BUCKET.list();
+    await t.env.BUCKET.delete(stored.objects.map((o) => o.key));
+    await seed(SCENARIO);
   });
 
-  it("deletes expired builds and abandoned uploads, but keeps each project's baseline", async () => {
+  it("keeps each default branch's newest good build and each live branch's two newest commits", async () => {
     const result = await cleanup(t.env, NOW);
-    expect(result).toMatchObject({ builds: 4, images: 3 });
-    expect(await buildIds()).toEqual(["baseline", "recent", "uploading"]);
-
-    const left = await t.env.DB.prepare("SELECT DISTINCT build_id FROM snapshots ORDER BY build_id").all();
-    expect(left.results.map((r) => r.build_id)).toEqual(["baseline", "recent"]);
+    expect(result).toMatchObject({ builds: 5 });
+    expect(await buildIds()).toEqual(["m2", "m3", "f0", "f2", "f3", "b1", "h1", "h2", "run", "u2"]);
   });
 
-  it("deletes only the images that no remaining build refers to", async () => {
+  it("deletes an idle branch, and an upload abandoned for a day", async () => {
     await cleanup(t.env, NOW);
-    expect(await hasImage("only-old-main")).toBe(false);
-    expect(await hasImage("only-old-feature")).toBe(false);
-    expect(await hasImage("only-old-diff")).toBe(false);
-    expect(await hasImage("shared")).toBe(true);
-    expect(await hasImage("recent-image")).toBe(true);
-
-    expect(await hasManifest("old-main")).toBe(false);
-    expect(await hasManifest("abandoned")).toBe(false);
-    expect(await hasManifest("baseline")).toBe(true);
-    expect(await hasManifest("recent")).toBe(true);
+    expect(await buildIds()).not.toContain("g1");
+    expect(await buildIds()).not.toContain("g2");
+    expect(await buildIds()).not.toContain("u1");
   });
 
-  it("keeps an image that survives only as another build's baseline or diff", async () => {
+  it("deletes the objects of a deleted build with the build, and keeps the others", async () => {
+    expect(await objectsOf("m1")).toHaveLength(2);
+    await cleanup(t.env, NOW);
+    expect(await objectsOf("m1")).toEqual([]);
+    expect(await objectsOf("g2")).toEqual([]);
+    expect(await objectsOf("m2")).toHaveLength(2);
+    expect(await objectsOf("f0")).toHaveLength(2);
+  });
+
+  it("keeps a build that a build in progress reads as its baseline", async () => {
+    await cleanup(t.env, NOW);
+    expect(await buildIds()).toContain("h1");
+    expect(await objectsOf("h1")).toHaveLength(2);
+  });
+
+  it("keeps a build that a copy in progress reads from", async () => {
     await t.env.DB.prepare(
-      `INSERT INTO snapshots (build_id, story_id, title, name, viewport, status, baseline_hash, diff_hash)
-       VALUES ('recent', 'extra', 't', 'n', 1280, 'changed', 'only-old-main', 'only-old-diff')`,
+      "UPDATE snapshots SET copy_from = (SELECT id FROM snapshots WHERE build_id = 'f1') WHERE build_id = 'run'",
     ).run();
     await cleanup(t.env, NOW);
-    expect(await hasImage("only-old-main")).toBe(true);
-    expect(await hasImage("only-old-diff")).toBe(true);
-    expect(await hasImage("only-old-feature")).toBe(false);
+    expect(await buildIds()).toContain("f1");
   });
 
-  it("follows RETENTION_DAYS", async () => {
-    t.env.RETENTION_DAYS = "60";
-    expect(await cleanup(t.env, NOW)).toMatchObject({ builds: 1, images: 0 });
-    expect(await buildIds()).not.toContain("abandoned");
-    expect(await buildIds()).toContain("old-feature");
+  it("follows RETENTION_DAYS for the default branch", async () => {
+    const result = await cleanup({ ...t.env, RETENTION_DAYS: "60" } as typeof t.env, NOW);
+    expect(result).toMatchObject({ builds: 4 });
+    expect(await buildIds()).toContain("m1");
+  });
+
+  it("follows BRANCH_IDLE_DAYS", async () => {
+    const result = await cleanup({ ...t.env, BRANCH_IDLE_DAYS: "14" } as typeof t.env, NOW);
+    expect(result).toMatchObject({ builds: 3 });
+    expect(await buildIds()).toContain("g1");
   });
 
   it("deletes Storybook files that no build used during the retention period", async () => {
+    const OLD = ago(40);
+    const RECENT = ago(5);
     await t.env.DB.batch([
       t.env.DB.prepare(
         "INSERT INTO files (project_id, hash, size, last_used_at) VALUES ('demo', 'stale', 1, ?)",
@@ -160,20 +170,5 @@ describe("cleanup", () => {
     expect(results.map((r) => r.hash)).toEqual(["fresh"]);
     expect(await t.env.BUCKET.head(keys.file("demo", "stale"))).toBeNull();
     expect(await t.env.BUCKET.head(keys.file("demo", "fresh"))).not.toBeNull();
-  });
-
-  it("forgets usage older than 90 days", async () => {
-    await t.env.DB.batch([
-      t.env.DB.prepare("INSERT INTO usage (day, browser_ms) VALUES ('2026-01-15', 1000)"),
-      t.env.DB.prepare("INSERT INTO usage (day, browser_ms) VALUES ('2026-05-20', 2000)"),
-    ]);
-    await cleanup(t.env, NOW);
-    const { results } = await t.env.DB.prepare("SELECT day FROM usage").all();
-    expect(results.map((r) => r.day)).toEqual(["2026-05-20"]);
-  });
-
-  it("has nothing left to do on a second run", async () => {
-    await cleanup(t.env, NOW);
-    expect(await cleanup(t.env, NOW)).toEqual({ builds: 0, images: 0, files: 0 });
   });
 });

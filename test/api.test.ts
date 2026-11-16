@@ -548,18 +548,25 @@ describe("hosted Storybook", () => {
 });
 
 describe("images", () => {
-  it("are private and addressed by hash", async () => {
+  it("are private and addressed by build, snapshot and kind", async () => {
     const token = await createProject(t, cookie);
     const png = solid(10, 10, [0, 0, 0]);
     fake.renders.set("a--a", png);
     const id = await build(t, token, storybook({ "a--a": {} }), { branch: "main" });
-    const hash = (await detail(t, cookie, id)).snapshots[0].image;
-    expect(hash).toBe(await sha256Hex(png));
+    const snap = (await detail(t, cookie, id)).snapshots[0];
+    expect(snap.image).toBe(await sha256Hex(png));
 
-    const res = await call(t, `/img/demo/${hash}`, { cookie });
+    const path = `/img/${id}/${snap.id}/current`;
+    const res = await call(t, path, { cookie });
     expect(new Uint8Array(await res.arrayBuffer())).toEqual(png);
-    expect((await call(t, `/img/demo/${hash}`)).status).toBe(401);
-    expect((await call(t, `/img/other/${hash}`, { cookie })).status).toBe(404);
-    expect((await call(t, "/img/demo/not-a-hash", { cookie })).status).toBe(404);
+    expect((await call(t, path)).status).toBe(401);
+    const mcpToken = await createMcpToken(t, cookie, { canReview: true });
+    for (const bearer of [token, mcpToken]) {
+      expect((await call(t, path, { token: bearer })).status).toBe(401);
+    }
+    expect((await call(t, `/img/other/${snap.id}/current`, { cookie })).status).toBe(404);
+    expect((await call(t, `/img/${id}/${snap.id}/original`, { cookie })).status).toBe(404);
+    expect((await call(t, `/img/${id}/not-an-id/current`, { cookie })).status).toBe(404);
+    expect((await call(t, `/img/${id}/${snap.id}/baseline`, { cookie })).status).toBe(404);
   });
 });

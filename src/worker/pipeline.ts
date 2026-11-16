@@ -4,13 +4,14 @@ import { browserDriver } from "./capture";
 import { diffPng } from "./diff";
 import type { BuildRow, BuildStatus, Env, ProjectRow, SnapshotRow } from "./env";
 import { type Counts, reportToGitHub } from "./github";
-import { browserMsToday, limits, recordBrowserTime } from "./limits";
-import { getManifest, keys, storybookToken } from "./storage";
+import { browserMsToday, DAY_MS, limits, recordBrowserTime } from "./limits";
+import { getManifest, type ImageKind, keys, storybookToken } from "./storage";
 import { now, sha256Hex } from "./util";
 
 /** A failed workflow step is retried as a whole. */
 export const CAPTURE_BATCH = 48;
 const COMPARE_BATCH = 20;
+const REMOVED_COPY_BATCH = 100;
 export const SKIP_TAG = "vrt-skip";
 
 export async function getBuild(env: Env, buildId: string): Promise<BuildRow> {
@@ -92,8 +93,7 @@ async function reuseIdenticalBuild(env: Env, build: BuildRow): Promise<void> {
   if (!twin) return;
   await env.DB.batch([
     env.DB.prepare(
-      `UPDATE snapshots
-       SET status = 'captured', image_hash = p.image_hash, width = p.width, height = p.height
+      `UPDATE snapshots SET copy_from = p.id
        FROM snapshots AS p
        WHERE snapshots.build_id = ? AND snapshots.status = 'queued'
          AND p.build_id = ? AND p.story_id = snapshots.story_id AND p.viewport = snapshots.viewport
@@ -108,9 +108,14 @@ function pngSize(png: Uint8Array): { width: number; height: number } {
   return { width: view.getUint32(16), height: view.getUint32(20) };
 }
 
+type Browser = Awaited<ReturnType<typeof browserDriver.acquireBrowser>>;
+type CaptureHeaders = Parameters<typeof browserDriver.openCapturePage>[2];
+
+const PNG = { httpMetadata: { contentType: "image/png" } };
+
 async function storeCapture(
   env: Env,
-  projectId: string,
+  buildId: string,
   snapshotId: number,
   result: Awaited<ReturnType<typeof browserDriver.captureStory>>,
 ): Promise<void> {
@@ -121,23 +126,72 @@ async function storeCapture(
     return;
   }
   const hash = await sha256Hex(result.png);
-  const imageAlreadyStored = await env.DB.prepare(
-    `SELECT 1 FROM snapshots s JOIN builds b ON b.id = s.build_id
-     WHERE s.image_hash = ? AND b.project_id = ? LIMIT 1`,
-  )
-    .bind(hash, projectId)
-    .first();
-  if (!imageAlreadyStored) {
-    await env.BUCKET.put(keys.image(projectId, hash), result.png, {
-      httpMetadata: { contentType: "image/png" },
-    });
-  }
+  await env.BUCKET.put(keys.snapshotImage(buildId, snapshotId, "current"), result.png, PNG);
   const { width, height } = pngSize(result.png);
   await env.DB.prepare(
     "UPDATE snapshots SET status = 'captured', image_hash = ?, width = ?, height = ? WHERE id = ?",
   )
     .bind(hash, width, height, snapshotId)
     .run();
+}
+
+interface ImageSource {
+  build_id: string;
+  image_hash: string | null;
+  width: number | null;
+  height: number | null;
+}
+
+/** Copies the current image of snapshot `sourceId` to `dest`. Returns null when the source image is gone. */
+async function copyImage(
+  env: Env,
+  dest: { buildId: string; snapshotId: number; kind: ImageKind },
+  sourceId: number,
+): Promise<ImageSource | null> {
+  const source = await env.DB.prepare(
+    "SELECT build_id, image_hash, width, height FROM snapshots WHERE id = ?",
+  )
+    .bind(sourceId)
+    .first<ImageSource>();
+  if (!source) return null;
+  const obj = await env.BUCKET.get(keys.snapshotImage(source.build_id, sourceId, "current"));
+  if (!obj) return null;
+  await env.BUCKET.put(
+    keys.snapshotImage(dest.buildId, dest.snapshotId, dest.kind),
+    await obj.arrayBuffer(),
+    PNG,
+  );
+  return source;
+}
+
+const clearCopy = (env: Env, snapshotId: number) =>
+  env.DB.prepare("UPDATE snapshots SET copy_from = NULL WHERE id = ?").bind(snapshotId).run();
+
+/** Copies the screenshots of a reused build. Returns the rows that still need a browser. */
+async function copyReused(env: Env, rows: SnapshotRow[]): Promise<SnapshotRow[]> {
+  const toCapture: SnapshotRow[] = [];
+  for (const row of rows) {
+    if (row.copy_from === null || !(await copyReusedRow(env, row, row.copy_from))) toCapture.push(row);
+  }
+  return toCapture;
+}
+
+async function copyReusedRow(env: Env, row: SnapshotRow, sourceId: number): Promise<boolean> {
+  const source = await copyImage(
+    env,
+    { buildId: row.build_id, snapshotId: row.id, kind: "current" },
+    sourceId,
+  );
+  if (!source) {
+    await clearCopy(env, row.id);
+    return false;
+  }
+  await env.DB.prepare(
+    "UPDATE snapshots SET status = 'captured', image_hash = ?, width = ?, height = ?, copy_from = NULL WHERE id = ?",
+  )
+    .bind(source.image_hash, source.width, source.height, row.id)
+    .run();
+  return true;
 }
 
 export async function captureBatch(
@@ -149,7 +203,6 @@ export async function captureBatch(
   const build = await getBuild(env, buildId);
   // No longer capturing, so do not spend. See spec/build-lifecycle.ts.
   if (build.status !== "capturing") throw new NonRetryableError(build.error ?? "The build was cancelled");
-  const { pages, browserMinutesPerDay } = limits(env);
   const { results: rows } = await env.DB.prepare(
     `SELECT * FROM snapshots WHERE build_id = ? AND status = 'queued' AND id % ? = ?
      ORDER BY viewport, id LIMIT ?`,
@@ -158,6 +211,33 @@ export async function captureBatch(
     .all<SnapshotRow>();
   if (rows.length === 0) return { remaining: 0, sessionId };
 
+  const toCapture = await copyReused(env, rows);
+  const nextSessionId =
+    toCapture.length > 0 ? await captureInBrowser(env, build, toCapture, sessionId) : sessionId;
+  const left = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM snapshots WHERE build_id = ? AND status = 'queued' AND id % ? = ?",
+  )
+    .bind(buildId, shard.count, shard.index)
+    .first<{ n: number }>();
+  return { remaining: left?.n ?? 0, sessionId: nextSessionId };
+}
+
+function captureHeaders(env: Env): CaptureHeaders {
+  return env.CF_ACCESS_CLIENT_ID && env.CF_ACCESS_CLIENT_SECRET
+    ? {
+        "CF-Access-Client-Id": env.CF_ACCESS_CLIENT_ID,
+        "CF-Access-Client-Secret": env.CF_ACCESS_CLIENT_SECRET,
+      }
+    : undefined;
+}
+
+async function captureInBrowser(
+  env: Env,
+  build: BuildRow,
+  rows: SnapshotRow[],
+  sessionId: string | null,
+): Promise<string | null> {
+  const { pages, browserMinutesPerDay, maxConcurrentBrowsers } = limits(env);
   if ((await browserMsToday(env)) >= browserMinutesPerDay * 60_000) {
     throw new NonRetryableError(
       `Today's browser budget of ${browserMinutesPerDay} minutes is used up. Captures resume at ` +
@@ -165,58 +245,56 @@ export async function captureBatch(
     );
   }
   const startedAt = Date.now();
+  const token = await storybookToken(env, build.id, "capture");
+  const job = {
+    base: `${build.origin}/_sb/${build.id}/${token}/iframe.html`,
+    headers: captureHeaders(env),
+  };
 
-  const token = await storybookToken(env, buildId, "capture");
-  const base = `${build.origin}/_sb/${buildId}/${token}/iframe.html`;
-  const headers =
-    env.CF_ACCESS_CLIENT_ID && env.CF_ACCESS_CLIENT_SECRET
-      ? {
-          "CF-Access-Client-Id": env.CF_ACCESS_CLIENT_ID,
-          "CF-Access-Client-Secret": env.CF_ACCESS_CLIENT_SECRET,
-        }
-      : undefined;
-
-  const browser = await browserDriver.acquireBrowser(env, sessionId, limits(env).maxConcurrentBrowsers);
+  const browser = await browserDriver.acquireBrowser(env, sessionId, maxConcurrentBrowsers);
   const nextSessionId = browser.sessionId();
-  const closeBrokenBrowser = () => browser.close().catch(() => {});
   try {
     const queue = [...rows];
-    const worker = async () => {
-      let page: Page | null = null;
-      let pageViewport = 0;
-      const freshPage = async (viewport: number) => {
-        await page?.close().catch(() => {});
-        pageViewport = viewport;
-        return browserDriver.openCapturePage(browser, viewport, headers);
-      };
-      for (let row = queue.shift(); row; row = queue.shift()) {
-        if (!page || pageViewport !== row.viewport) page = await freshPage(row.viewport);
-        const target = { url: `${base}?id=${encodeURIComponent(row.story_id)}&viewMode=story` };
-        let result = await browserDriver.captureStory(page, target);
-        const pageMayBeStuck = !result.ok && result.retryable;
-        if (pageMayBeStuck) {
-          page = await freshPage(row.viewport);
-          result = await browserDriver.captureStory(page, target);
-        }
-        await storeCapture(env, build.project_id, row.id, result);
-      }
-      await (page as Page | null)?.close().catch(() => {});
-    };
-    await Promise.all(Array.from({ length: Math.min(pages, rows.length) }, worker));
+    await Promise.all(
+      Array.from({ length: Math.min(pages, rows.length) }, () =>
+        captureQueue(env, build.id, browser, { ...job, queue }),
+      ),
+    );
   } catch (err) {
-    await closeBrokenBrowser();
-    await recordBrowserTime(env, buildId, Date.now() - startedAt);
+    await browser.close().catch(() => {});
+    await recordBrowserTime(env, build.id, Date.now() - startedAt);
     throw err;
   }
   await browser.disconnect();
-  await recordBrowserTime(env, buildId, Date.now() - startedAt);
+  await recordBrowserTime(env, build.id, Date.now() - startedAt);
+  return nextSessionId;
+}
 
-  const left = await env.DB.prepare(
-    "SELECT COUNT(*) AS n FROM snapshots WHERE build_id = ? AND status = 'queued' AND id % ? = ?",
-  )
-    .bind(buildId, shard.count, shard.index)
-    .first<{ n: number }>();
-  return { remaining: left?.n ?? 0, sessionId: nextSessionId };
+async function captureQueue(
+  env: Env,
+  buildId: string,
+  browser: Browser,
+  job: { base: string; headers: CaptureHeaders; queue: SnapshotRow[] },
+): Promise<void> {
+  let page: Page | null = null;
+  let pageViewport = 0;
+  const freshPage = async (viewport: number) => {
+    await page?.close().catch(() => {});
+    pageViewport = viewport;
+    return browserDriver.openCapturePage(browser, viewport, job.headers);
+  };
+  for (let row = job.queue.shift(); row; row = job.queue.shift()) {
+    if (!page || pageViewport !== row.viewport) page = await freshPage(row.viewport);
+    const target = { url: `${job.base}?id=${encodeURIComponent(row.story_id)}&viewMode=story` };
+    let result = await browserDriver.captureStory(page, target);
+    const pageMayBeStuck = !result.ok && result.retryable;
+    if (pageMayBeStuck) {
+      page = await freshPage(row.viewport);
+      result = await browserDriver.captureStory(page, target);
+    }
+    await storeCapture(env, buildId, row.id, result);
+  }
+  await (page as Page | null)?.close().catch(() => {});
 }
 
 export async function chooseBaseline(env: Env, buildId: string): Promise<string | null> {
@@ -227,12 +305,21 @@ export async function chooseBaseline(env: Env, buildId: string): Promise<string 
        SELECT b.id FROM builds b
        WHERE b.project_id = ?1 AND b.number < ?2 AND b.status IN ('passed', 'accepted')
          AND b.branch IN (?3, ?4)
+         AND (b.branch = (SELECT default_branch FROM projects WHERE id = ?1) OR b.created_at >= ?6)
        ORDER BY b.number DESC LIMIT 1
      )
      WHERE id = ?5 AND status = 'capturing'
      RETURNING baseline_build_id`,
   )
-    .bind(build.project_id, build.number, build.branch, build.base_branch, buildId)
+    .bind(
+      build.project_id,
+      build.number,
+      build.branch,
+      build.base_branch,
+      buildId,
+      // A branch build this old may be deleted by the retention run before the comparison ends.
+      Date.now() - (limits(env).branchIdleDays - 1) * DAY_MS,
+    )
     .first<{ baseline_build_id: string | null }>();
   if (moved) return moved.baseline_build_id;
   const current = await getBuild(env, buildId);
@@ -246,8 +333,8 @@ async function cancelled(env: Env, buildId: string): Promise<NonRetryableError> 
   return cancelledError(await getBuild(env, buildId));
 }
 
-async function readImage(env: Env, projectId: string, hash: string): Promise<Uint8Array | null> {
-  const obj = await env.BUCKET.get(keys.image(projectId, hash));
+async function readImage(env: Env, buildId: string, snapshotId: number, kind: ImageKind) {
+  const obj = await env.BUCKET.get(keys.snapshotImage(buildId, snapshotId, kind));
   return obj ? new Uint8Array(await obj.arrayBuffer()) : null;
 }
 
@@ -258,28 +345,40 @@ interface Comparison {
   diffPixels: number | null;
 }
 
+/** The snapshot of the baseline build that shows the same story and viewport. */
+interface BaselineSnapshot {
+  buildId: string;
+  id: number;
+  hash: string;
+}
+
 async function compareSnapshot(
   env: Env,
-  projectId: string,
-  imageHash: string,
-  baselineHash: string | null,
+  row: SnapshotRow,
+  baseline: BaselineSnapshot | undefined,
 ): Promise<Comparison> {
   const added: Comparison = { status: "new", baselineHash: null, diffHash: null, diffPixels: null };
-  if (!baselineHash) return added;
-  const unchanged: Comparison = { status: "unchanged", baselineHash, diffHash: null, diffPixels: 0 };
-  if (baselineHash === imageHash) return unchanged;
+  if (!baseline) return added;
+  const unchanged: Comparison = {
+    status: "unchanged",
+    baselineHash: baseline.hash,
+    diffHash: null,
+    diffPixels: 0,
+  };
+  if (baseline.hash === row.image_hash) return unchanged;
   const [before, after] = await Promise.all([
-    readImage(env, projectId, baselineHash),
-    readImage(env, projectId, imageHash),
+    readImage(env, baseline.buildId, baseline.id, "current"),
+    readImage(env, row.build_id, row.id, "current"),
   ]);
   if (!before || !after) return added;
   const diff = diffPng(before, after);
   if (!diff.diffPng) return unchanged;
   const diffHash = await sha256Hex(diff.diffPng);
-  await env.BUCKET.put(keys.image(projectId, diffHash), diff.diffPng, {
-    httpMetadata: { contentType: "image/png" },
-  });
-  return { status: "changed", baselineHash, diffHash, diffPixels: diff.diffPixels };
+  await Promise.all([
+    env.BUCKET.put(keys.snapshotImage(row.build_id, row.id, "baseline"), before, PNG),
+    env.BUCKET.put(keys.snapshotImage(row.build_id, row.id, "diff"), diff.diffPng, PNG),
+  ]);
+  return { status: "changed", baselineHash: baseline.hash, diffHash, diffPixels: diff.diffPixels };
 }
 
 export async function compareBatch(env: Env, buildId: string): Promise<number> {
@@ -292,24 +391,30 @@ export async function compareBatch(env: Env, buildId: string): Promise<number> {
     .all<SnapshotRow>();
   if (rows.length === 0) return 0;
 
-  const baselines = new Map<string, string>();
-  if (build.baseline_build_id) {
+  const baselines = new Map<string, BaselineSnapshot>();
+  const baselineBuildId = build.baseline_build_id;
+  if (baselineBuildId) {
     const { results } = await env.DB.prepare(
-      `SELECT story_id, viewport, image_hash FROM snapshots
+      `SELECT id, story_id, viewport, image_hash FROM snapshots
        WHERE build_id = ? AND status != 'removed' AND image_hash IS NOT NULL
          AND story_id IN (SELECT value FROM json_each(?))`,
     )
-      .bind(build.baseline_build_id, JSON.stringify(rows.map((r) => r.story_id)))
-      .all<{ story_id: string; viewport: number; image_hash: string }>();
-    for (const b of results) baselines.set(`${b.story_id}@${b.viewport}`, b.image_hash);
+      .bind(baselineBuildId, JSON.stringify(rows.map((r) => r.story_id)))
+      .all<{ id: number; story_id: string; viewport: number; image_hash: string }>();
+    for (const b of results) {
+      baselines.set(`${b.story_id}@${b.viewport}`, {
+        buildId: baselineBuildId,
+        id: b.id,
+        hash: b.image_hash,
+      });
+    }
   }
 
   const update = env.DB.prepare(
     "UPDATE snapshots SET status = ?, baseline_hash = ?, diff_hash = ?, diff_pixels = ? WHERE id = ?",
   );
   for (const row of rows) {
-    const baselineHash = baselines.get(`${row.story_id}@${row.viewport}`) ?? null;
-    const c = await compareSnapshot(env, build.project_id, row.image_hash ?? "", baselineHash);
+    const c = await compareSnapshot(env, row, baselines.get(`${row.story_id}@${row.viewport}`));
     await update.bind(c.status, c.baselineHash, c.diffHash, c.diffPixels, row.id).run();
   }
 
@@ -334,22 +439,42 @@ export async function finishBuild(env: Env, buildId: string): Promise<void> {
   const build = await getBuild(env, buildId);
   if (FINISHED.includes(build.status)) return;
   const project = await getProject(env, build.project_id);
-  if (build.baseline_build_id) {
-    await env.DB.prepare(
-      `INSERT OR IGNORE INTO snapshots (build_id, story_id, title, name, viewport, status, baseline_hash)
-       SELECT ?, b.story_id, b.title, b.name, b.viewport, 'removed', b.image_hash
-       FROM snapshots b
-       WHERE b.build_id = ? AND b.status != 'removed' AND b.image_hash IS NOT NULL
-         AND NOT EXISTS (
-           SELECT 1 FROM snapshots c
-           WHERE c.build_id = ? AND c.story_id = b.story_id AND c.viewport = b.viewport
-         )`,
-    )
-      .bind(buildId, build.baseline_build_id, buildId)
-      .run();
-  }
   if (build.branch === project.default_branch) await acceptChangesReviewedOnPullRequest(env, buildId);
   if (!(await settleBuild(env, buildId, ["comparing"]))) throw await cancelled(env, buildId);
+}
+
+/** Adds a row for each story the baseline has and this build does not. Their baseline images are copied by copyRemovedBatch. */
+export async function markRemoved(env: Env, buildId: string): Promise<void> {
+  const build = await getBuild(env, buildId);
+  if (FINISHED.includes(build.status) || !build.baseline_build_id) return;
+  await env.DB.prepare(
+    `INSERT OR IGNORE INTO snapshots (build_id, story_id, title, name, viewport, status, baseline_hash, copy_from)
+     SELECT ?, b.story_id, b.title, b.name, b.viewport, 'removed', b.image_hash, b.id
+     FROM snapshots b
+     WHERE b.build_id = ? AND b.status != 'removed' AND b.image_hash IS NOT NULL
+       AND NOT EXISTS (
+         SELECT 1 FROM snapshots c
+         WHERE c.build_id = ? AND c.story_id = b.story_id AND c.viewport = b.viewport
+       )`,
+  )
+    .bind(buildId, build.baseline_build_id, buildId)
+    .run();
+}
+
+/** Copies the baseline images of removed stories, a bounded batch per call. Returns how many it copied. */
+export async function copyRemovedBatch(env: Env, buildId: string): Promise<number> {
+  const { results } = await env.DB.prepare(
+    `SELECT id, copy_from FROM snapshots
+     WHERE build_id = ? AND status = 'removed' AND copy_from IS NOT NULL
+     ORDER BY id LIMIT ?`,
+  )
+    .bind(buildId, REMOVED_COPY_BATCH)
+    .all<{ id: number; copy_from: number }>();
+  for (const row of results) {
+    await copyImage(env, { buildId, snapshotId: row.id, kind: "baseline" }, row.copy_from);
+    await clearCopy(env, row.id);
+  }
+  return results.length;
 }
 
 export async function countSnapshots(env: Env, buildId: string): Promise<Counts> {

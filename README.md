@@ -20,13 +20,13 @@ CI uploads a built Storybook; the service takes the screenshots, compares them w
 
 ## Architecture
 
-| Role                                      | Cloudflare service                          |
-| ----------------------------------------- | ------------------------------------------- |
-| API and review UI                         | Workers (Hono) + Static Assets (React)      |
-| Storybook files, screenshots, diff images | R2 (deduplicated by content hash)           |
-| Projects, builds, snapshots, reviews      | D1                                          |
-| Capture                                   | Browser Rendering (`@cloudflare/puppeteer`) |
-| Capture → compare pipeline                | Workflows (each step is retried on its own) |
+| Role                                      | Cloudflare service                                          |
+| ----------------------------------------- | ----------------------------------------------------------- |
+| API and review UI                         | Workers (Hono) + Static Assets (React)                      |
+| Storybook files, screenshots, diff images | R2 (Storybook files by content hash; screenshots per build) |
+| Projects, builds, snapshots, reviews      | D1                                                          |
+| Capture                                   | Browser Rendering (`@cloudflare/puppeteer`)                 |
+| Capture → compare pipeline                | Workflows (each step is retried on its own)                 |
 
 ```
 CI ──(uploads a Storybook)──▶ Worker ──▶ R2 / D1
@@ -132,26 +132,27 @@ These numbers assume Workers Paid ($5 a month) and **one second of browser time 
 | 500,000             | more than $3,000 (at $0.008 per extra snapshot) | about $17 (about 129 extra hours × $0.09)       |
 
 - Browser Rendering includes 10 hours a month, then costs $0.09 per hour. 10 concurrent browsers are included; each one above that costs $2 a month.
-- R2 is free up to 10 GB, then $0.015 per GB-month. Images are stored by content hash, so a snapshot that did not change adds neither storage nor writes.
+- R2 is free up to 10 GB, then $0.015 per GB-month. Each build keeps its own screenshots, so an unchanged snapshot is copied rather than shared, which costs one write and its storage until the build is deleted. Storybook files are still stored once by content hash.
 - D1 and Workers requests are expected to stay within what Workers Paid includes at this scale.
 
 ### Limits
 
 These limits are on by default so that a mistake cannot turn into a bill (`vars` in `wrangler.jsonc`).
 
-| Variable                  | Default | What it does                                                                                                                                                                |
-| ------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `BROWSER_MINUTES_PER_DAY` | `120`   | Browser time budget per day (UTC). Once it is used up, builds fail for the rest of the day and say why. With the default, browser overage cannot exceed about $4.50 a month |
-| `MAX_CONCURRENT_BROWSERS` | `10`    | Browsers open at the same time across the account. A build waits for a free slot rather than open more than the 10 that are included                                        |
-| `MAX_SNAPSHOTS_PER_BUILD` | `5000`  | Snapshots in one build (stories × viewports)                                                                                                                                |
-| `MAX_BUILD_MB`            | `300`   | Total size of one uploaded Storybook                                                                                                                                        |
-| `RETENTION_DAYS`          | `30`    | Older builds are deleted every day, together with the images and files only they used. The newest good build on each project's default branch is kept                       |
+| Variable                  | Default | What it does                                                                                                                                                                           |
+| ------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BROWSER_MINUTES_PER_DAY` | `120`   | Browser time budget per day (UTC). Once it is used up, builds fail for the rest of the day and say why. With the default, browser overage cannot exceed about $4.50 a month            |
+| `MAX_CONCURRENT_BROWSERS` | `10`    | Browsers open at the same time across the account. A build waits for a free slot rather than open more than the 10 that are included                                                   |
+| `MAX_SNAPSHOTS_PER_BUILD` | `5000`  | Snapshots in one build (stories × viewports)                                                                                                                                           |
+| `MAX_BUILD_MB`            | `300`   | Total size of one uploaded Storybook                                                                                                                                                   |
+| `RETENTION_DAYS`          | `30`    | Builds on the default branch are deleted after this many days, with the images and files only they used. The newest good build is kept                                                 |
+| `BRANCH_IDLE_DAYS`        | `7`     | Builds on other branches are deleted once the branch has had no build for this many days. Each other branch keeps its two newest commits and its newest good build, whatever their age |
 
 The default budget (120 minutes a day) is about 7,200 snapshots a day at one second each. Raise `BROWSER_MINUTES_PER_DAY` if you run builds with thousands of snapshots several times a day. Today's usage is shown below the list of projects.
 
 The service also avoids captures that are not needed:
 
-- **Identical builds are reused.** When a build uploads exactly the same Storybook, with the same viewports, as an earlier build, it takes over that build's snapshots without capturing (re-runs, or the default-branch build right after a merge).
+- **Identical builds are reused.** When a build uploads exactly the same Storybook, with the same viewports, as an earlier build, it copies that build's screenshots without capturing them (re-runs, or the default-branch build right after a merge).
 - **Outdated builds are stopped.** A new build on a branch stops an older one that is still running on the same branch.
 - **Browsers are never left open.** They are closed when a build is done, and close themselves after a minute if that is missed.
 

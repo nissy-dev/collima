@@ -25,7 +25,7 @@
 
   "browser": { "binding": "BROWSER" },
 
-  // Daily retention run (03:00 UTC): deletes old builds and the images/files only they used.
+  // Daily retention run (03:00 UTC): deletes old builds with their images, and unused Storybook files.
   "triggers": { "crons": ["0 3 * * *"] },
 
   "workflows": [
@@ -49,6 +49,7 @@
     "MAX_SNAPSHOTS_PER_BUILD": "5000",
     "MAX_BUILD_MB": "300",
     "RETENTION_DAYS": "30",
+    "BRANCH_IDLE_DAYS": "7",
     // People sign in with GitHub or through Cloudflare Access; set up at least one of the two.
     // Who may sign in with GitHub (comma separated). Nobody can until one of these is set.
     "GITHUB_ALLOWED_USERS": "",

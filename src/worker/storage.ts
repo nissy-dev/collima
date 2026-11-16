@@ -5,10 +5,15 @@ import { hmacHex } from "./util";
 /** Storybook path to its sha256. */
 export type Manifest = Record<string, string>;
 
+export const IMAGE_KINDS = ["current", "baseline", "diff"] as const;
+export type ImageKind = (typeof IMAGE_KINDS)[number];
+
 export const keys = {
   file: (projectId: string, hash: string) => `files/${projectId}/${hash}`,
+  buildPrefix: (buildId: string) => `builds/${buildId}/`,
   manifest: (buildId: string) => `builds/${buildId}/manifest.json`,
-  image: (projectId: string, hash: string) => `images/${projectId}/${hash}.png`,
+  snapshotImage: (buildId: string, snapshotId: number, kind: ImageKind) =>
+    `builds/${buildId}/snapshots/${snapshotId}/${kind}.png`,
 };
 
 const manifestCache = new Map<string, Manifest>();

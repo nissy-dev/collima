@@ -121,12 +121,15 @@ describe("comparison with the baseline", () => {
     expect(s["c--c@1280"].baseline).toBe(s["b--b@1280"].image);
 
     const changedShot = s["a--a@1280"];
-    for (const hash of [changedShot.image, changedShot.baseline, changedShot.diff]) {
-      const res = await call(t, `/img/demo/${hash}`, { cookie });
+    for (const kind of ["current", "baseline", "diff"]) {
+      const res = await call(t, `/img/${id}/${changedShot.id}/${kind}`, { cookie });
       expect(res.status).toBe(200);
       expect(res.headers.get("content-type")).toBe("image/png");
     }
-    expect((await call(t, `/img/demo/${changedShot.diff}`)).status).toBe(401);
+    const removedShot = s["c--c@1280"];
+    expect((await call(t, `/img/${id}/${removedShot.id}/baseline`, { cookie })).status).toBe(200);
+    expect((await call(t, `/img/${id}/${changedShot.id}/diff`)).status).toBe(401);
+    expect((await call(t, `/img/${id}/${s["b--b@1280"].id}/diff`, { cookie })).status).toBe(404);
   });
 
   it("treats a change of size as a change", async () => {
@@ -272,10 +275,14 @@ describe("what gets captured", () => {
     expect(fake.calls).toHaveLength(2);
 
     const { id } = await upload(t, token, files, { branch: "feature" });
-    const steps = await runWorkflow(t, id);
-    expect(fake.calls).toHaveLength(2);
-    expect(steps.filter((s) => s.startsWith("capture"))).toEqual([]);
-    expect((await detail(t, cookie, id)).build.status).toBe("passed");
+    await runWorkflow(t, id);
+    expect(fake.calls, "copies the screenshots without a browser").toHaveLength(2);
+    const reused = await detail(t, cookie, id);
+    expect(reused.build.status).toBe("passed");
+    for (const s of reused.snapshots) {
+      const res = await call(t, `/img/${id}/${s.id}/current`, { cookie });
+      expect(new Uint8Array(await res.arrayBuffer())).toEqual(s.storyId === "a--a" ? WHITE : RED);
+    }
     const row = await t.env.DB.prepare("SELECT reused_from FROM builds WHERE id = ?").bind(id).first();
     expect(row!.reused_from).toBe(first);
 

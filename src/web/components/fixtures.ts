@@ -1,4 +1,4 @@
-import type { Snapshot } from "../api";
+import type { ImageKind, Snapshot } from "../api";
 
 const svg = (body: string, width = 640, height = 120) =>
   `data:image/svg+xml,${encodeURIComponent(
@@ -22,7 +22,7 @@ export const SAMPLE_IMAGES: Record<string, string> = {
   ),
 };
 
-export const sampleImageUrl = (hash: string) => SAMPLE_IMAGES[hash] ?? "";
+export const sampleImageUrl = (_snapshotId: number, kind: ImageKind) => SAMPLE_IMAGES[kind] ?? "";
 
 const base: Snapshot = {
   id: 1,

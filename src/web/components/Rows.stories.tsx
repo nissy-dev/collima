@@ -55,10 +55,14 @@ export const Snapshots: Story = {
   render: () => (
     <Rows>
       {Object.values(SAMPLE_SNAPSHOTS).map((s) => {
-        const hash = s.image ?? s.baseline;
+        const src = s.image
+          ? sampleImageUrl(s.id, "current")
+          : s.baseline
+            ? sampleImageUrl(s.id, "baseline")
+            : null;
         return (
           <Row key={`${s.id}-${s.review}`} onClick={() => {}}>
-            <Thumb src={hash ? sampleImageUrl(hash) : null} />
+            <Thumb src={src} />
             <RowMain title={s.name} detail={s.title} />
             <Muted numeric>{s.viewport}px</Muted>
             <SnapshotChip snapshot={s} />

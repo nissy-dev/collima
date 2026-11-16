@@ -56,6 +56,8 @@ export interface Build {
   changes?: number;
 }
 
+export type ImageKind = "current" | "baseline" | "diff";
+
 export interface Snapshot {
   id: number;
   storyId: string;
