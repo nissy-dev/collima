@@ -234,12 +234,16 @@ export async function chooseBaseline(env: Env, buildId: string): Promise<string 
   )
     .bind(build.project_id, build.number, build.branch, build.base_branch, buildId)
     .first<{ baseline_build_id: string | null }>();
-  if (!moved) throw await cancelled(env, buildId);
-  return moved.baseline_build_id;
+  if (moved) return moved.baseline_build_id;
+  const current = await getBuild(env, buildId);
+  if (current.status === "comparing") return current.baseline_build_id;
+  throw cancelledError(current);
 }
 
+const cancelledError = (build: BuildRow) => new NonRetryableError(build.error ?? "The build was cancelled");
+
 async function cancelled(env: Env, buildId: string): Promise<NonRetryableError> {
-  return new NonRetryableError((await getBuild(env, buildId)).error ?? "The build was cancelled");
+  return cancelledError(await getBuild(env, buildId));
 }
 
 async function readImage(env: Env, projectId: string, hash: string): Promise<Uint8Array | null> {
@@ -328,6 +332,7 @@ async function acceptChangesReviewedOnPullRequest(env: Env, buildId: string): Pr
 
 export async function finishBuild(env: Env, buildId: string): Promise<void> {
   const build = await getBuild(env, buildId);
+  if (FINISHED.includes(build.status)) return;
   const project = await getProject(env, build.project_id);
   if (build.baseline_build_id) {
     await env.DB.prepare(
@@ -376,36 +381,52 @@ export async function countSnapshots(env: Env, buildId: string): Promise<Counts>
   return counts;
 }
 
-export function statusFromCounts(counts: Counts): BuildStatus {
-  if (counts.error > 0) return "failed";
-  if (counts.changed + counts.new === 0) return "passed";
-  if (counts.rejected > 0) return "rejected";
-  if (counts.unreviewed === 0) return "accepted";
-  return "pending";
-}
-
 export function buildUrl(build: BuildRow): string {
   return `${build.origin}/builds/${build.id}`;
 }
 
 const REVIEWABLE: BuildStatus[] = ["pending", "accepted", "rejected"];
+const FINISHED: BuildStatus[] = ["passed", ...REVIEWABLE];
 
-/** Writes status in one statement, only while it is in `from`. See spec/build-lifecycle.ts. */
+/**
+ * Counts the snapshots and writes the status they give in one statement, only while the status is in
+ * `from`, so that a verdict written meanwhile cannot be overwritten. See spec/build-lifecycle.ts.
+ */
 export async function settleBuild(env: Env, buildId: string, from: BuildStatus[]): Promise<BuildRow | null> {
-  const counts = await countSnapshots(env, buildId);
-  const status = statusFromCounts(counts);
-  const error =
-    status === "failed"
-      ? `${counts.error} ${counts.error === 1 ? "story" : "stories"} failed to render`
-      : null;
   const build = await env.DB.prepare(
-    `UPDATE builds SET status = ?, error = ?, finished_at = COALESCE(finished_at, ?)
-     WHERE id = ? AND status IN (SELECT value FROM json_each(?))
+    `UPDATE builds SET status = settled.status, error = settled.error,
+                       finished_at = COALESCE(finished_at, ?1)
+     FROM (
+       SELECT
+         CASE
+           WHEN errors > 0 THEN 'failed'
+           WHEN changes = 0 THEN 'passed'
+           WHEN rejected > 0 THEN 'rejected'
+           WHEN unreviewed = 0 THEN 'accepted'
+           ELSE 'pending'
+         END AS status,
+         CASE
+           WHEN errors = 0 THEN NULL
+           WHEN errors = 1 THEN '1 story failed to render'
+           ELSE errors || ' stories failed to render'
+         END AS error
+       FROM (
+         SELECT
+           COALESCE(SUM(status = 'error'), 0) AS errors,
+           COALESCE(SUM(status IN ('changed', 'new')), 0) AS changes,
+           COALESCE(SUM(status IN ('changed', 'new') AND review = 'rejected'), 0) AS rejected,
+           COALESCE(SUM(status IN ('changed', 'new') AND COALESCE(review, '') NOT IN ('accepted', 'rejected')), 0)
+             AS unreviewed
+         FROM snapshots WHERE build_id = ?2
+       )
+     ) AS settled
+     WHERE builds.id = ?2 AND builds.status IN (SELECT value FROM json_each(?3))
      RETURNING *`,
   )
-    .bind(status, error, now(), buildId, JSON.stringify(from))
+    .bind(now(), buildId, JSON.stringify(from))
     .first<BuildRow>();
   if (!build) return null;
+  const counts = await countSnapshots(env, buildId);
   await reportToGitHub(env, await getProject(env, build.project_id), build, counts, buildUrl(build));
   return build;
 }
@@ -438,13 +459,16 @@ export async function reviewSnapshots(
   return (await settleBuild(env, buildId, REVIEWABLE)) ?? getBuild(env, buildId);
 }
 
+/** Fails only a build in progress: a finished build stays as it is, a failed one keeps its reason. */
 export async function failBuild(env: Env, buildId: string, message: string): Promise<void> {
-  // Already failed, so keep that reason. See spec/build-lifecycle.ts.
-  if ((await getBuild(env, buildId)).status === "failed") return;
-  await env.DB.prepare("UPDATE builds SET status = 'failed', error = ?, finished_at = ? WHERE id = ?")
+  const build = await env.DB.prepare(
+    `UPDATE builds SET status = 'failed', error = ?, finished_at = ?
+     WHERE id = ? AND status IN ('capturing', 'comparing')
+     RETURNING *`,
+  )
     .bind(message.slice(0, 1000), now(), buildId)
-    .run();
-  const build = await getBuild(env, buildId);
+    .first<BuildRow>();
+  if (!build) return;
   const counts = await countSnapshots(env, buildId);
   await reportToGitHub(env, await getProject(env, build.project_id), build, counts, buildUrl(build));
 }

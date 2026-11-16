@@ -1,22 +1,28 @@
 import { describe, expect, it } from "vitest";
-import { allSettled, buildLifecycle } from "./build-lifecycle";
+import { allSettled, buildLifecycle, type Options } from "./build-lifecycle";
 import { cannotReach, explore } from "./checker";
 
 describe("build lifecycle", () => {
-  it.each([2, 3])("keeps every invariant in every interleaving of %i builds", (builds) => {
-    const result = explore(buildLifecycle({ builds }));
+  const worlds: [string, Options, number][] = [
+    ["2 builds, 2 reviewers and retried steps", { builds: 2, reviewers: 2 }, 10_000],
+    ["3 builds and 1 reviewer", { builds: 3, reviewers: 1, retriedSteps: false }, 50_000],
+  ];
+
+  it.each(worlds)("keeps every invariant in every interleaving of %s", (_name, options, trivialSize) => {
+    const result = explore(buildLifecycle(options));
     expect(result.violation).toBeNull();
-    const trivialSize = builds === 2 ? 200 : 5000;
     expect(result.states.length).toBeGreaterThan(trivialSize);
   });
 
-  it("can always still finish: no state leaves a build in progress for good", () => {
-    const result = explore(buildLifecycle({ builds: 3 }));
-    expect(cannotReach(result, allSettled)).toEqual([]);
-  });
+  it.each(worlds)(
+    "can always still finish with %s: no build stays in progress for good",
+    (_name, options) => {
+      expect(cannotReach(explore(buildLifecycle(options)), allSettled)).toEqual([]);
+    },
+  );
 
   it("holds when requests are not interleaved, which is what the replay test runs", () => {
-    const result = explore(buildLifecycle({ granularity: "operation" }));
+    const result = explore(buildLifecycle({ granularity: "operation", retriedSteps: false }));
     expect(result.violation).toBeNull();
     expect(cannotReach(result, allSettled)).toEqual([]);
   });
@@ -37,6 +43,41 @@ describe("build lifecycle", () => {
         "CI: finalize build 1: claim it",
         "CI: finalize build 1: fail older builds in progress",
         "Workflow: write the baseline of build 0",
+      ]
+    `);
+  });
+
+  it("catches a retried step failing a build when steps are not idempotent", () => {
+    const { violation } = explore(buildLifecycle({ idempotentSteps: false }));
+    expect(violation?.invariant).toBe("only a build replaced by a newer one fails");
+    expect(violation?.trace.map((s) => `${s.actor}: ${s.action}`)).toMatchInlineSnapshot(`
+      [
+        "CI: create build 0",
+        "CI: finalize build 0: claim it",
+        "CI: finalize build 0: fail older builds in progress",
+        "CI: finalize build 0: start its workflow",
+        "Workflow: plan build 0",
+        "Workflow: capture build 0",
+        "Workflow: baseline build 0, then the step is retried",
+        "Workflow: baseline build 0",
+        "Workflow: fail build 0",
+      ]
+    `);
+  });
+
+  it("catches a stale count overwriting a newer verdict when a review settles in two statements", () => {
+    const { violation } = explore(buildLifecycle({ builds: 1, atomicSettle: false }));
+    expect(violation?.invariant).toBe(
+      "once reviews are answered, the status follows from the comparison and the verdict",
+    );
+    expect(violation?.trace.map((s) => `${s.actor}: ${s.action}`).slice(-6)).toMatchInlineSnapshot(`
+      [
+        "Reviewer 0: accept build 0",
+        "Reviewer 0: count the verdicts of build 0",
+        "Reviewer 1: reject build 0",
+        "Reviewer 1: count the verdicts of build 0",
+        "Reviewer 1: write the counted status of build 0",
+        "Reviewer 0: write the counted status of build 0",
       ]
     `);
   });

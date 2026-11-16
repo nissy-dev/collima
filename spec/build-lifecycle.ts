@@ -26,9 +26,16 @@ export type WorkflowStep =
   | "done"
   | "stopped";
 
+/** A review request: it writes the verdict, counts the verdicts, then writes the status it counted. */
+export interface ReviewRequest {
+  phase: "idle" | "written" | "counted";
+  counted: Status | null;
+}
+
 /** One build with a single story; `terminating`: a newer finalize is about to stop its workflow. */
 export interface Build {
   status: Status;
+  reviewers: ReviewRequest[];
   finalize: "idle" | "claimed" | "superseded" | "done";
   workflows: number;
   workflow: WorkflowStep;
@@ -52,19 +59,29 @@ export type Op =
   | { type: "compare"; build: number; outcome: "same" | "changed" | "new" }
   | { type: "review"; build: number; verdict: Verdict };
 
-/** `statement` interleaves finalize's writes, as D1 allows; `operation` runs each request whole. */
+/**
+ * `statement` interleaves the writes of finalize and of reviews, as D1 allows; `operation` runs each
+ * request whole. `retriedSteps`: Workflows may run a step again after its writes were committed.
+ * `idempotentSteps: false` and `atomicSettle: false` model the code before those fixes.
+ */
 export interface Options {
   builds?: number;
+  reviewers?: number;
   granularity?: "statement" | "operation";
   guardedWrites?: boolean;
+  retriedSteps?: boolean;
+  idempotentSteps?: boolean;
+  atomicSettle?: boolean;
 }
 
 const IN_PROGRESS: Status[] = ["capturing", "comparing"];
 const REVIEWABLE: Status[] = ["pending", "accepted", "rejected"];
+const FINISHED: Status[] = ["passed", ...REVIEWABLE];
 const GOOD: Status[] = ["passed", "accepted"];
 
 const EMPTY: Build = {
   status: "none",
+  reviewers: [],
   finalize: "idle",
   workflows: 0,
   workflow: "idle",
@@ -201,25 +218,68 @@ function compareSteps(state: State, i: number, guarded: boolean): Step<State>[] 
   return outcomes.map((outcome) => compare(outcome, `: ${outcome}`, { ...b, outcome, workflow: "finish" }));
 }
 
-function workflowSteps(state: State, i: number, guarded: boolean): Step<State>[] {
+interface Rules {
+  guarded: boolean;
+  retried: boolean;
+  idempotent: boolean;
+  atomicSettle: boolean;
+}
+
+type WorkflowOp = "plan" | "capture" | "baseline" | "finish" | "fail";
+
+/** The step commits `after`; with retries, Workflows may also run it again from where it was. */
+function committed(state: State, i: number, type: WorkflowOp, after: Build, retried: boolean): Step<State>[] {
   const b = state.builds[i] as Build;
-  const at = (type: "plan" | "capture" | "baseline" | "finish" | "fail", after: Build) =>
-    step(state, "Workflow", `${type} build ${i}`, { type, build: i }, (builds) => {
-      builds[i] = after;
+  const at = (label: string, next: Build) =>
+    step(state, "Workflow", `${type} build ${i}${label}`, { type, build: i }, (builds) => {
+      builds[i] = next;
     });
-  const cancelled: Build = { ...b, workflow: "fail" };
+  const done = at("", after);
+  if (!retried) return [done];
+  return [done, at(", then the step is retried", { ...after, workflow: b.workflow })];
+}
+
+/** A rerun of an idempotent step that already committed moves on; otherwise the build was cancelled. */
+function baselineSteps(state: State, i: number, rules: Rules): Step<State>[] {
+  const b = state.builds[i] as Build;
+  const at = (after: Build) => committed(state, i, "baseline", after, false);
+  if (b.status === "capturing") {
+    const candidate = latestGood(state.builds, i);
+    if (!rules.guarded) return at({ ...b, candidate, workflow: "baseline-write" });
+    const moved = { ...withStatus(b, "comparing"), baseline: candidate, workflow: "compare" as const };
+    return committed(state, i, "baseline", moved, rules.retried);
+  }
+  if (rules.idempotent && b.status === "comparing") return at({ ...b, workflow: "compare" });
+  return at({ ...b, workflow: "fail" });
+}
+
+function finishSteps(state: State, i: number, rules: Rules): Step<State>[] {
+  const b = state.builds[i] as Build;
+  const at = (after: Build) => committed(state, i, "finish", after, false);
+  if (!rules.guarded || b.status === "comparing") {
+    const settled = { ...withStatus(b, settledStatus(b)), workflow: "done" as const };
+    return committed(state, i, "finish", settled, rules.retried);
+  }
+  if (rules.idempotent && FINISHED.includes(b.status)) return at({ ...b, workflow: "done" });
+  return at({ ...b, workflow: "fail" });
+}
+
+function failedStatus(b: Build, rules: Rules): Status {
+  return !rules.idempotent || IN_PROGRESS.includes(b.status) ? "failed" : b.status;
+}
+
+function workflowSteps(state: State, i: number, rules: Rules): Step<State>[] {
+  const b = state.builds[i] as Build;
+  const at = (type: WorkflowOp, after: Build) => committed(state, i, type, after, false);
   const capturing = b.status === "capturing";
-  const candidate = latestGood(state.builds, i);
 
   switch (b.workflow) {
     case "plan":
-      return [at("plan", { ...b, workflow: "capture" })];
+      return at("plan", { ...b, workflow: "capture" });
     case "capture":
-      return [at("capture", capturing ? { ...b, workflow: "baseline" } : cancelled)];
+      return at("capture", { ...b, workflow: capturing ? "baseline" : "fail" });
     case "baseline":
-      if (!capturing) return [at("baseline", cancelled)];
-      if (!guarded) return [at("baseline", { ...b, candidate, workflow: "baseline-write" })];
-      return [at("baseline", { ...withStatus(b, "comparing"), baseline: candidate, workflow: "compare" })];
+      return baselineSteps(state, i, rules);
     case "baseline-write":
       return [
         step(state, "Workflow", `write the baseline of build ${i}`, undefined, (builds) => {
@@ -233,54 +293,105 @@ function workflowSteps(state: State, i: number, guarded: boolean): Step<State>[]
         }),
       ];
     case "compare":
-      return compareSteps(state, i, guarded);
+      return compareSteps(state, i, rules.guarded);
     case "finish":
-      if (guarded && b.status !== "comparing") return [at("finish", cancelled)];
-      return [at("finish", { ...withStatus(b, settledStatus(b)), workflow: "done" })];
+      return finishSteps(state, i, rules);
     case "fail":
-      return [at("fail", { ...b, status: "failed", workflow: "done" })];
+      return at("fail", { ...b, status: failedStatus(b, rules), workflow: "done" });
     default:
       return [];
   }
 }
 
+const VERDICTS: [Verdict, string][] = [
+  ["accepted", "accept"],
+  ["rejected", "reject"],
+  [null, "undo the verdict on"],
+];
+
 function reviewerSteps(state: State, i: number): Step<State>[] {
   const b = state.builds[i] as Build;
   if (!REVIEWABLE.includes(b.status)) return [];
-  const verdicts: [Verdict, string][] = [
-    ["accepted", "accept"],
-    ["rejected", "reject"],
-    [null, "undo the verdict on"],
-  ];
-  return verdicts
-    .filter(([verdict]) => verdict !== b.review)
-    .map(([verdict, verb]) =>
-      step(state, "Reviewer", `${verb} build ${i}`, { type: "review", build: i, verdict }, (builds) => {
-        builds[i] = withStatus({ ...b, review: verdict }, settledStatus({ ...b, review: verdict }));
-      }),
-    );
+  return VERDICTS.filter(([verdict]) => verdict !== b.review).map(([verdict, verb]) =>
+    step(state, "Reviewer", `${verb} build ${i}`, { type: "review", build: i, verdict }, (builds) => {
+      builds[i] = withStatus({ ...b, review: verdict }, settledStatus({ ...b, review: verdict }));
+    }),
+  );
 }
+
+function withRequest(build: Build, r: number, request: ReviewRequest): Build {
+  return { ...build, reviewers: build.reviewers.map((old, k) => (k === r ? request : old)) };
+}
+
+const IDLE: ReviewRequest = { phase: "idle", counted: null };
+
+const writeCounted = (b: Build, counted: Status) =>
+  REVIEWABLE.includes(b.status) ? withStatus(b, counted) : b;
+
+function settleStatement(b: Build, r: number, atomic: boolean): [string, Build] {
+  const request = b.reviewers[r] as ReviewRequest;
+  if (atomic)
+    return [
+      "count the verdicts and write the status of",
+      withRequest(writeCounted(b, settledStatus(b)), r, IDLE),
+    ];
+  if (request.phase === "written") {
+    return ["count the verdicts of", withRequest(b, r, { phase: "counted", counted: settledStatus(b) })];
+  }
+  return ["write the counted status of", withRequest(writeCounted(b, request.counted as Status), r, IDLE)];
+}
+
+function reviewStatement(state: State, i: number, r: number, atomic: boolean): Step<State>[] {
+  const b = state.builds[i] as Build;
+  const say = (what: string, after: Build) =>
+    step(state, `Reviewer ${r}`, `${what} build ${i}`, undefined, (builds) => {
+      builds[i] = after;
+    });
+  if ((b.reviewers[r] as ReviewRequest).phase !== "idle") return [say(...settleStatement(b, r, atomic))];
+  if (!REVIEWABLE.includes(b.status)) return [];
+  return VERDICTS.filter(([verdict]) => verdict !== b.review).map(([verdict, verb]) =>
+    say(`${verb}`, withRequest({ ...b, review: verdict }, r, { phase: "written", counted: null })),
+  );
+}
+
+const reviewStatements =
+  (atomic: boolean) =>
+  (state: State, i: number): Step<State>[] => {
+    const b = state.builds[i] as Build;
+    return b.reviewers.flatMap((_request, r) => reviewStatement(state, i, r, atomic));
+  };
+
+const reviewing = (b: Build) => b.reviewers.some((request) => request.phase !== "idle");
 
 const every = (holds: (build: Build, i: number, builds: Build[]) => boolean) => (state: State) =>
   state.builds.every(holds);
 
 /** What CI, the capture workflow and reviewers can do to the builds of one branch. */
 export function buildLifecycle(options: Options = {}): Model<State> {
-  const finalizeSteps = options.granularity === "operation" ? finalizeAtOnce : finalizeByStatement;
-  const guarded = options.guardedWrites ?? true;
+  const byStatement = options.granularity !== "operation";
+  const rules: Rules = {
+    guarded: options.guardedWrites ?? true,
+    retried: options.retriedSteps ?? true,
+    idempotent: options.idempotentSteps ?? true,
+    atomicSettle: options.atomicSettle ?? true,
+  };
+  const finalizeSteps = byStatement ? finalizeByStatement : finalizeAtOnce;
+  const reviewSteps = byStatement ? reviewStatements(rules.atomicSettle) : reviewerSteps;
+  const reviewers = byStatement ? Array.from({ length: options.reviewers ?? 2 }, () => IDLE) : [];
   return {
     name: "build lifecycle",
-    initial: { builds: Array.from({ length: options.builds ?? 2 }, () => ({ ...EMPTY })) },
+    initial: { builds: Array.from({ length: options.builds ?? 2 }, () => ({ ...EMPTY, reviewers })) },
     steps(state) {
       return state.builds.flatMap((_build, i) => [
         ...createSteps(state, i),
         ...finalizeSteps(state, i),
-        ...workflowSteps(state, i, guarded),
-        ...reviewerSteps(state, i),
+        ...workflowSteps(state, i, rules),
+        ...reviewSteps(state, i),
       ]);
     },
     invariants: {
       "a build replaced by a newer one stays failed": every((b) => !b.superseded || b.status === "failed"),
+      "only a build replaced by a newer one fails": every((b) => b.status !== "failed" || b.superseded),
       "a build never gets more than one workflow": every((b) => b.workflows <= 1),
       "a workflow that is over does not leave its build in progress": every(
         (b) => !["done", "stopped"].includes(b.workflow) || !IN_PROGRESS.includes(b.status),
@@ -288,8 +399,8 @@ export function buildLifecycle(options: Options = {}): Model<State> {
       "a baseline is an earlier build that was passed or accepted": every(
         (b, i, builds) => b.baseline === null || (b.baseline < i && builds[b.baseline]?.wasGood === true),
       ),
-      "the status of a compared build follows from the comparison and the verdict": every(
-        (b) => ![...REVIEWABLE, "passed"].includes(b.status) || b.status === settledStatus(b),
+      "once reviews are answered, the status follows from the comparison and the verdict": every(
+        (b) => reviewing(b) || ![...REVIEWABLE, "passed"].includes(b.status) || b.status === settledStatus(b),
       ),
     },
   };

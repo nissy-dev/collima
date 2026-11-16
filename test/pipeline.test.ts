@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { SnapshotStatus } from "../src/worker/env";
 import { utcDay } from "../src/worker/limits";
-import { statusFromCounts } from "../src/worker/pipeline";
+import { settleBuild } from "../src/worker/pipeline";
 import { fake, installFakeCapture } from "./fake-capture";
 import {
   build,
@@ -387,31 +388,99 @@ describe("spending limits", () => {
   });
 });
 
-describe("statusFromCounts", () => {
-  const counts = (over: Partial<Parameters<typeof statusFromCounts>[0]>) => ({
-    total: 10,
-    unchanged: 10,
-    changed: 0,
-    new: 0,
-    removed: 0,
-    error: 0,
-    accepted: 0,
-    rejected: 0,
-    unreviewed: 0,
-    ...over,
+describe("settleBuild", () => {
+  type Row = [SnapshotStatus, "accepted" | "rejected" | null];
+  const settle = async (rows: Row[]) => {
+    const { id } = await upload(t, token, versionedStorybook("1", ["a--a"]), { branch: "feature" });
+    await t.env.DB.batch([
+      t.env.DB.prepare("UPDATE builds SET status = 'pending' WHERE id = ?").bind(id),
+      ...rows.map(([status, verdict], i) =>
+        t.env.DB.prepare(
+          `INSERT INTO snapshots (build_id, story_id, title, name, viewport, status, review)
+           VALUES (?, ?, 's', 's', 1200, ?, ?)`,
+        ).bind(id, `s--${i}`, status, verdict),
+      ),
+    ]);
+    return settleBuild(t.env, id, ["pending"]);
+  };
+
+  it.each<[string, Row[]]>([
+    ["passed", [["unchanged", null]]],
+    [
+      "passed",
+      [
+        ["unchanged", null],
+        ["removed", null],
+      ],
+    ],
+    [
+      "pending",
+      [
+        ["changed", null],
+        ["changed", null],
+      ],
+    ],
+    [
+      "pending",
+      [
+        ["changed", "accepted"],
+        ["new", null],
+      ],
+    ],
+    [
+      "accepted",
+      [
+        ["changed", "accepted"],
+        ["new", "accepted"],
+      ],
+    ],
+    [
+      "rejected",
+      [
+        ["changed", "accepted"],
+        ["changed", "rejected"],
+      ],
+    ],
+    [
+      "rejected",
+      [
+        ["changed", "rejected"],
+        ["changed", null],
+      ],
+    ],
+    ["failed", [["error", null]]],
+    [
+      "failed",
+      [
+        ["error", null],
+        ["changed", "accepted"],
+      ],
+    ],
+  ])("is %s for %j", async (status, rows) => {
+    expect(await settle(rows)).toMatchObject({ status });
   });
 
-  it.each([
-    ["passed", {}],
-    ["passed", { removed: 3 }],
-    ["pending", { changed: 2, unreviewed: 2 }],
-    ["pending", { changed: 1, new: 1, accepted: 1, unreviewed: 1 }],
-    ["accepted", { changed: 1, new: 1, accepted: 2 }],
-    ["rejected", { changed: 2, accepted: 1, rejected: 1 }],
-    ["rejected", { changed: 2, rejected: 1, unreviewed: 1 }],
-    ["failed", { error: 1 }],
-    ["failed", { error: 1, changed: 2, accepted: 2 }],
-  ] as const)("is %s for %o", (status, over) => {
-    expect(statusFromCounts(counts(over))).toBe(status);
+  it("says how many stories failed to render", async () => {
+    expect(await settle([["error", null]])).toMatchObject({ error: "1 story failed to render" });
+    expect(
+      await settle([
+        ["error", null],
+        ["error", null],
+      ]),
+    ).toMatchObject({
+      error: "2 stories failed to render",
+    });
+  });
+
+  it("leaves a build that is no longer in the expected status alone", async () => {
+    const { id } = await upload(t, token, versionedStorybook("1", ["a--a"]), { branch: "feature" });
+    await t.env.DB.prepare("UPDATE builds SET status = 'failed', error = 'Superseded' WHERE id = ?")
+      .bind(id)
+      .run();
+    expect(await settleBuild(t.env, id, ["pending"])).toBeNull();
+    expect(await t.env.DB.prepare("SELECT status, error FROM builds WHERE id = ?").bind(id).first()).toEqual({
+      status: "failed",
+      error: "Superseded",
+    });
   });
 });
