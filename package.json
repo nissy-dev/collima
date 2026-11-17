@@ -19,7 +19,8 @@
     "verify": "pnpm lint && pnpm lint:actions && pnpm lint:complexity && pnpm typecheck && pnpm test && pnpm build && pnpm audit --audit-level high",
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build",
-    "vrt": "storybook build && node cli/vrt.mjs upload storybook-static"
+    "vrt": "storybook build && node cli/vrt.mjs upload storybook-static",
+    "e2e": "node scripts/e2e/run.mjs"
   },
   "cloudflare": {
     "bindings": {

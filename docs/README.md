@@ -30,3 +30,4 @@ new record and set the old one's status to `Superseded by NNNN`.
 - [0006. Prefer deterministic checks to review and comments](adr/0006-deterministic-checks.md)
 - [0007. Store each build's images under the build](adr/0007-per-build-image-storage.md)
 - [0008. Record the template commit at deploy and compare it when the UI is opened](adr/0008-template-update-notice.md)
+- [0009. Test the deployed Worker end to end on a throwaway stack that the test deletes](adr/0009-throwaway-e2e-stack.md)

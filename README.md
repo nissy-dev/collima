@@ -280,6 +280,19 @@ Dependencies are pinned to exact versions, and only versions that have been publ
 
 What these tests cannot tell you is whether real Chrome renders a story the same way twice. That is what the dogfooding below is for.
 
+### End-to-end test on Cloudflare
+
+`pnpm e2e` deploys a throwaway copy of collima to your Cloudflare account and runs the flow against it: upload on `main`, upload the same Storybook on another branch, check that both builds pass and that a screenshot is served. Then it deletes what it created. See [ADR 0009](docs/adr/0009-throwaway-e2e-stack.md).
+
+```sh
+pnpm install
+CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... pnpm e2e
+```
+
+The token needs to edit Workers, D1, R2 and Browser Rendering in that account. Each run creates a Worker, a D1 database and an R2 bucket named `collima-e2e-<8 hex>`; the run deletes them at the end, even when the flow fails. If the process is killed, delete resources with that name by hand. The run uses some Browser Rendering time, which the free plan includes up to 10 minutes a day.
+
+In CI, run the **E2E** workflow (`.github/workflows/e2e.yml`) from the Actions tab. It needs the repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. It runs only when started by hand.
+
 ### Dogfooding
 
 The components of the review UI (`src/web/components`, CSS Modules) have Storybook stories, and this repository uses them for its own visual tests.
@@ -298,6 +311,7 @@ Locally (`pnpm dev`), with this repository's own Storybook, the following has be
 
 - Browser Rendering on Cloudflare: that it works, how fast it is, and what it really costs. The cost table is an estimate.
 - Deploying with the Deploy to Cloudflare button, including the D1 migrations.
+- `pnpm e2e` against Cloudflare: the script and the workflow are written and checked by the automated tests, but have not yet been run against a real account.
 - The template update notice against the live repository. The tests use a stand-in, and the notice stays hidden while this repository is private.
 - GitHub reporting, GitHub sign-in, Cloudflare Access, the daily browser budget, the concurrent browser limit and the stopping of outdated builds are covered by the automated tests only, not against the real services.
 - The MCP endpoint is covered by the automated tests only; it has not been connected to an MCP client.
