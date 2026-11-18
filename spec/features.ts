@@ -34,12 +34,41 @@ const ci = (what: string, route: Feature["route"], step?: Op["type"]): Feature =
 /** Every route the Worker serves, and exactly who it must let in. */
 export const FEATURES: Feature[] = [
   {
-    what: "See who is signed in, how to sign in, and whether a template update is available",
+    what: "See who is signed in, how to sign in, whether a demo is public, and whether an update is available",
     who: "Anyone",
     route: "GET /api/me",
     access: "public",
   },
-  { what: "Start signing in with GitHub", who: "Anyone", route: "GET /auth/github", access: "public" },
+  {
+    what: "See the public demo project and its builds",
+    who: "Anyone",
+    route: "GET /api/demo",
+    access: "public",
+  },
+  {
+    what: "See a build and its snapshots in the public demo project",
+    who: "Anyone",
+    route: "GET /api/demo/builds/:id",
+    access: "public",
+  },
+  {
+    what: "Look at a screenshot or diff from the public demo project",
+    who: "Anyone",
+    route: "GET /api/demo/img/:buildId/:snapshotId/:kind",
+    access: "public",
+  },
+  {
+    what: "Open the latest Storybook of the public demo project",
+    who: "Anyone",
+    route: "GET /api/demo/storybook",
+    access: "public",
+  },
+  {
+    what: "Start signing in with GitHub",
+    who: "Anyone",
+    route: "GET /auth/github",
+    access: "public",
+  },
   {
     what: "Finish signing in with GitHub",
     who: "Anyone",
@@ -52,7 +81,12 @@ export const FEATURES: Feature[] = [
     route: "POST /api/auth/dev",
     access: "public",
   },
-  { what: "Sign out", who: "Anyone", route: "POST /api/auth/logout", access: "public" },
+  {
+    what: "Sign out",
+    who: "Anyone",
+    route: "POST /api/auth/logout",
+    access: "public",
+  },
 
   ci("Declare the files of a Storybook build", "POST /api/ci/builds", "create"),
   ci("Upload one file of the build", "PUT /api/ci/builds/:id/files/:hash"),

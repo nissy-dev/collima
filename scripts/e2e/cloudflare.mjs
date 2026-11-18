@@ -11,7 +11,10 @@ export function cloudflareClient({ token, accountId, fetchImpl = fetch }) {
   async function call(method, path, body) {
     const res = await fetchImpl(`${base}${path}`, {
       method,
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const json = await res.json().catch(() => ({}));
@@ -22,14 +25,23 @@ export function cloudflareClient({ token, accountId, fetchImpl = fetch }) {
   }
 
   return {
+    async findDatabase(name) {
+      const query = new URLSearchParams({ name });
+      const databases = (await call("GET", `/d1/database?${query}`)).result ?? [];
+      return databases.find((database) => database.name === name)?.uuid ?? null;
+    },
     async createDatabase(name) {
       return (await call("POST", "/d1/database", { name })).result.uuid;
     },
     deleteDatabase(uuid) {
       return call("DELETE", `/d1/database/${uuid}`);
     },
-    async query(uuid, sql) {
-      return (await call("POST", `/d1/database/${uuid}/query`, { sql })).result;
+    async query(uuid, sql, params = []) {
+      return (await call("POST", `/d1/database/${uuid}/query`, { sql, params })).result;
+    },
+    async bucketExists(name) {
+      const result = (await call("GET", "/r2/buckets")).result;
+      return (result?.buckets ?? result ?? []).some((bucket) => bucket.name === name);
     },
     createBucket(name) {
       return call("POST", "/r2/buckets", { name });

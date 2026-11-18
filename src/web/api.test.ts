@@ -1,5 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, api, inProgress, timeAgo } from "./api";
+import { ApiError, api, buildPath, imagePath, inProgress, projectPath, storybookPath, timeAgo } from "./api";
+
+describe("resource paths", () => {
+  it("keeps public demo reads on the isolated API", () => {
+    expect(projectPath("demo", true)).toBe("/api/demo");
+    expect(buildPath("b1", true)).toBe("/api/demo/builds/b1");
+    expect(imagePath("b1", 3, "diff", true)).toBe("/api/demo/img/b1/3/diff");
+    expect(storybookPath("demo", true)).toBe("/api/demo/storybook");
+  });
+
+  it("preserves the signed-in API paths", () => {
+    expect(projectPath("demo", false)).toBe("/api/projects/demo");
+    expect(buildPath("b1", false)).toBe("/api/builds/b1");
+    expect(imagePath("b1", 3, "diff", false)).toBe("/img/b1/3/diff");
+    expect(storybookPath("demo", false)).toBe("/api/projects/demo/storybook");
+  });
+});
 
 describe("timeAgo", () => {
   const NOW = Date.UTC(2026, 5, 1, 12);
@@ -55,7 +71,12 @@ describe("api", () => {
   it("sends JSON and returns the parsed response", async () => {
     const fetchMock = vi.fn(async () => Response.json({ status: "accepted" }));
     vi.stubGlobal("fetch", fetchMock);
-    expect(await api("/api/builds/b1/review", { method: "POST", body: { review: "accepted" } })).toEqual({
+    expect(
+      await api("/api/builds/b1/review", {
+        method: "POST",
+        body: { review: "accepted" },
+      }),
+    ).toEqual({
       status: "accepted",
     });
     const [path, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];

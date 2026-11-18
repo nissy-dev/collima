@@ -48,9 +48,17 @@ describe("sessions", () => {
     expect(me).toEqual({
       identity: null,
       auth: { github: false, access: false, dev: false },
+      demo: { enabled: false },
       updateAvailable: false,
     });
-    expect((await call(t, "/api/auth/login", { method: "POST", body: { token: "x" } })).status).toBe(401);
+    expect(
+      (
+        await call(t, "/api/auth/login", {
+          method: "POST",
+          body: { token: "x" },
+        })
+      ).status,
+    ).toBe(401);
   });
 
   it("reports who is signed in", async () => {
@@ -78,8 +86,16 @@ describe("sessions", () => {
     const res = await local("/api/auth/dev", { method: "POST" });
     expect(res.status).toBe(200);
     expect(res.headers.getSetCookie()[0]).toMatch(/HttpOnly/i);
-    const me = await json(await local("/api/me", { headers: { cookie: cookieFrom(res, "vrt_session")! } }));
-    expect(me.identity).toEqual({ sub: "dev:dev", name: "Dev", provider: "dev" });
+    const me = await json(
+      await local("/api/me", {
+        headers: { cookie: cookieFrom(res, "vrt_session")! },
+      }),
+    );
+    expect(me.identity).toEqual({
+      sub: "dev:dev",
+      name: "Dev",
+      provider: "dev",
+    });
   });
 
   it("signs out", async () => {
@@ -95,11 +111,28 @@ describe("sessions", () => {
   it("rejects a session whose payload was tampered with", async () => {
     const [name, value] = cookie.split("=") as [string, string];
     const [payload, signature] = value.split(".") as [string, string];
-    const forged = btoa(JSON.stringify({ sub: "github:root", name: "root", provider: "github", exp: 9e12 }));
-    expect((await call(t, "/api/projects", { cookie: `${name}=${forged}.${signature}` })).status).toBe(401);
-    expect((await call(t, "/api/projects", { cookie: `${name}=${payload}.${"0".repeat(64)}` })).status).toBe(
-      401,
+    const forged = btoa(
+      JSON.stringify({
+        sub: "github:root",
+        name: "root",
+        provider: "github",
+        exp: 9e12,
+      }),
     );
+    expect(
+      (
+        await call(t, "/api/projects", {
+          cookie: `${name}=${forged}.${signature}`,
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await call(t, "/api/projects", {
+          cookie: `${name}=${payload}.${"0".repeat(64)}`,
+        })
+      ).status,
+    ).toBe(401);
     expect((await call(t, "/api/projects", { cookie: `${name}=garbage` })).status).toBe(401);
   });
 
@@ -138,12 +171,20 @@ describe("MCP tokens", () => {
   const list = async () => (await json(await call(t, "/api/tokens", { cookie }))).tokens;
 
   it("creates a token in the name of the signed-in user and shows it once, storing only a hash", async () => {
-    const res = await call(t, "/api/tokens", { method: "POST", cookie, body: { name: " My laptop " } });
+    const res = await call(t, "/api/tokens", {
+      method: "POST",
+      cookie,
+      body: { name: " My laptop " },
+    });
     const { id, token } = await json(res);
     expect(token).toMatch(/^vrt_mcp_[0-9a-f]{48}$/);
 
     const row = await t.env.DB.prepare("SELECT * FROM api_tokens WHERE id = ?").bind(id).first();
-    expect(row).toMatchObject({ token_hash: await sha256Hex(token), owner_sub: REVIEWER.sub, can_review: 0 });
+    expect(row).toMatchObject({
+      token_hash: await sha256Hex(token),
+      owner_sub: REVIEWER.sub,
+      can_review: 0,
+    });
     expect(JSON.stringify(row)).not.toContain(token);
 
     const tokens = await list();
@@ -162,7 +203,11 @@ describe("MCP tokens", () => {
 
   it("only gives the right to review when asked for it explicitly", async () => {
     for (const canReview of [true, "true", 1]) {
-      await call(t, "/api/tokens", { method: "POST", cookie, body: { name: String(canReview), canReview } });
+      await call(t, "/api/tokens", {
+        method: "POST",
+        cookie,
+        body: { name: String(canReview), canReview },
+      });
     }
     const tokens = await list();
     expect(tokens.filter((x: Json) => x.canReview).map((x: Json) => x.name)).toEqual(["true"]);
@@ -171,7 +216,11 @@ describe("MCP tokens", () => {
 
   it("requires a name of a reasonable length", async () => {
     for (const name of [undefined, "", "   ", "x".repeat(101), 5]) {
-      const res = await call(t, "/api/tokens", { method: "POST", cookie, body: { name } });
+      const res = await call(t, "/api/tokens", {
+        method: "POST",
+        cookie,
+        body: { name },
+      });
       expect(res.status).toBe(400);
     }
     expect(await list()).toEqual([]);
@@ -186,19 +235,38 @@ describe("MCP tokens", () => {
         ).bind(`id-${i}`, `hash-${i}`),
       ),
     );
-    const res = await call(t, "/api/tokens", { method: "POST", cookie, body: { name: "one more" } });
+    const res = await call(t, "/api/tokens", {
+      method: "POST",
+      cookie,
+      body: { name: "one more" },
+    });
     expect(res.status).toBe(409);
   });
 
   it("revokes a token, whoever created it", async () => {
     const token = await createMcpToken(t, cookie);
     const ping = () =>
-      call(t, "/mcp", { method: "POST", token, body: { jsonrpc: "2.0", id: 1, method: "ping" } });
+      call(t, "/mcp", {
+        method: "POST",
+        token,
+        body: { jsonrpc: "2.0", id: 1, method: "ping" },
+      });
     expect((await ping()).status).toBe(200);
 
-    const colleague = await login(t, { sub: "github:colleague", name: "colleague", provider: "github" });
+    const colleague = await login(t, {
+      sub: "github:colleague",
+      name: "colleague",
+      provider: "github",
+    });
     const [{ id }] = await list();
-    expect((await call(t, `/api/tokens/${id}`, { method: "DELETE", cookie: colleague })).status).toBe(200);
+    expect(
+      (
+        await call(t, `/api/tokens/${id}`, {
+          method: "DELETE",
+          cookie: colleague,
+        })
+      ).status,
+    ).toBe(200);
     expect((await ping()).status).toBe(401);
     expect(await list()).toEqual([]);
     expect((await call(t, `/api/tokens/${id}`, { method: "DELETE", cookie })).status).toBe(404);
@@ -209,7 +277,11 @@ describe("MCP tokens", () => {
     const uploadToken = await createProject(t, cookie);
     for (const init of [{}, { token: mcpToken }, { token: uploadToken }]) {
       expect((await call(t, "/api/tokens", init)).status).toBe(401);
-      const create = await call(t, "/api/tokens", { ...init, method: "POST", body: { name: "more" } });
+      const create = await call(t, "/api/tokens", {
+        ...init,
+        method: "POST",
+        body: { name: "more" },
+      });
       expect(create.status).toBe(401);
       expect((await call(t, "/api/tokens/x", { ...init, method: "DELETE" })).status).toBe(401);
     }
@@ -239,7 +311,11 @@ describe("MCP tokens", () => {
   it("keeps the two kinds of token apart: an MCP token cannot upload", async () => {
     const mcpToken = await createMcpToken(t, cookie, { canReview: true });
     await createProject(t, cookie);
-    const res = await call(t, "/api/ci/builds", { method: "POST", token: mcpToken, body: {} });
+    const res = await call(t, "/api/ci/builds", {
+      method: "POST",
+      token: mcpToken,
+      body: {},
+    });
     expect(res.status).toBe(401);
   });
 });
@@ -248,7 +324,11 @@ describe("projects", () => {
   const create = (body: unknown) => call(t, "/api/projects", { method: "POST", cookie, body });
 
   it("creates a project and shows its token once, storing only a hash", async () => {
-    const res = await create({ id: "design-system", repo: "acme/design-system", defaultBranch: "trunk" });
+    const res = await create({
+      id: "design-system",
+      repo: "acme/design-system",
+      defaultBranch: "trunk",
+    });
     const { id, token } = await json(res);
     expect(id).toBe("design-system");
     expect(token).toMatch(/^vrt_[0-9a-f]{48}$/);
@@ -268,7 +348,11 @@ describe("projects", () => {
         lastStatus: null,
       }),
     ]);
-    expect(list.usage).toEqual({ browserMinutesToday: 0, browserMinutesPerDay: 120, retentionDays: 30 });
+    expect(list.usage).toEqual({
+      browserMinutesToday: 0,
+      browserMinutesPerDay: 120,
+      retentionDays: 30,
+    });
     expect(JSON.stringify(list)).not.toContain("token");
   });
 
@@ -289,7 +373,10 @@ describe("projects", () => {
 
   it("rotates the token, which invalidates the old one", async () => {
     const old = await createProject(t, cookie);
-    const res = await call(t, "/api/projects/demo/token", { method: "POST", cookie });
+    const res = await call(t, "/api/projects/demo/token", {
+      method: "POST",
+      cookie,
+    });
     const { token } = await json(res);
     expect(token).not.toBe(old);
     expect((await call(t, "/api/ci/builds/x", { token: old })).status).toBe(401);
@@ -300,8 +387,13 @@ describe("projects", () => {
   it("lists the builds of a project, newest first", async () => {
     const token = await createProject(t, cookie);
     fake.renders.set("a--a", solid(10, 10, [0, 0, 0]));
-    await build(t, token, storybook({ "a--a": {} }, { v: "1" }), { branch: "main" });
-    await upload(t, token, storybook({ "a--a": {} }, { v: "2" }), { branch: "feature", pr: 7 });
+    await build(t, token, storybook({ "a--a": {} }, { v: "1" }), {
+      branch: "main",
+    });
+    await upload(t, token, storybook({ "a--a": {} }, { v: "2" }), {
+      branch: "feature",
+      pr: 7,
+    });
 
     const res = await json(await call(t, "/api/projects/demo", { cookie }));
     expect(res.builds.map((b: Json) => [b.number, b.branch, b.status, b.total, b.changes, b.pr])).toEqual([
@@ -337,10 +429,21 @@ describe("uploading a build", () => {
     ["no files", { branch: "main", commit: "abc1234", files: [] }],
     ["no index.json", { branch: "main", commit: "abc1234", files: [entry("iframe.html")] }],
     ["no iframe.html", { branch: "main", commit: "abc1234", files: [entry("index.json")] }],
-    ["a malformed hash", { branch: "main", commit: "abc1234", files: [...valid, entry("a.js", "xyz")] }],
+    [
+      "a malformed hash",
+      {
+        branch: "main",
+        commit: "abc1234",
+        files: [...valid, entry("a.js", "xyz")],
+      },
+    ],
     [
       "a path that leaves the build",
-      { branch: "main", commit: "abc1234", files: [...valid, entry("../a.js")] },
+      {
+        branch: "main",
+        commit: "abc1234",
+        files: [...valid, entry("../a.js")],
+      },
     ],
     ["a viewport that is too small", { branch: "main", commit: "abc1234", files: valid, viewports: [100] }],
     ["a fractional viewport", { branch: "main", commit: "abc1234", files: valid, viewports: [320.5] }],
@@ -380,7 +483,11 @@ describe("uploading a build", () => {
     t.env.MAX_BUILD_MB = "1";
     const big = new Uint8Array(700 * 1024).fill(1);
     const bigger = new Uint8Array(700 * 1024).fill(2);
-    const described = await describeFiles({ ...storybook({ "a--a": {} }), "a.bin": big, "b.bin": bigger });
+    const described = await describeFiles({
+      ...storybook({ "a--a": {} }),
+      "a.bin": big,
+      "b.bin": bigger,
+    });
     const res = await create({
       branch: "main",
       commit: "abc1234",
@@ -390,7 +497,11 @@ describe("uploading a build", () => {
     const { id } = await json(res);
     const put = (path: string) => {
       const file = described.find((f) => f.path === path)!;
-      return call(t, `/api/ci/builds/${id}/files/${file.hash}`, { method: "PUT", token, raw: file.bytes });
+      return call(t, `/api/ci/builds/${id}/files/${file.hash}`, {
+        method: "PUT",
+        token,
+        raw: file.bytes,
+      });
     };
 
     expect((await put("a.bin")).status).toBe(200);
@@ -434,7 +545,11 @@ describe("uploading a build", () => {
     });
     const { id } = await json(res);
     const put = (hash: string, raw: BodyInit) =>
-      call(t, `/api/ci/builds/${id}/files/${hash}`, { method: "PUT", token, raw });
+      call(t, `/api/ci/builds/${id}/files/${hash}`, {
+        method: "PUT",
+        token,
+        raw,
+      });
 
     const mismatch = await put(described[0]!.hash, "something else");
     expect(mismatch.status).toBe(400);
@@ -443,23 +558,40 @@ describe("uploading a build", () => {
     const foreign = await put(await sha256Hex("not in the manifest"), "not in the manifest");
     expect(foreign.status).toBe(400);
 
-    const early = await call(t, `/api/ci/builds/${id}/finalize`, { method: "POST", token });
+    const early = await call(t, `/api/ci/builds/${id}/finalize`, {
+      method: "POST",
+      token,
+    });
     expect(early.status, "finalize waits until every file has arrived").toBe(409);
     expect((await json(early)).missing).toHaveLength(3);
     expect(t.startedWorkflows).toEqual([]);
 
     for (const f of described) expect((await put(f.hash, f.bytes)).status).toBe(200);
-    expect((await call(t, `/api/ci/builds/${id}/finalize`, { method: "POST", token })).status).toBe(200);
+    expect(
+      (
+        await call(t, `/api/ci/builds/${id}/finalize`, {
+          method: "POST",
+          token,
+        })
+      ).status,
+    ).toBe(200);
   });
 
   it("starts exactly one workflow however often a build is finalized", async () => {
     const { id } = await upload(t, token, files, { branch: "main" });
-    const again = await call(t, `/api/ci/builds/${id}/finalize`, { method: "POST", token });
+    const again = await call(t, `/api/ci/builds/${id}/finalize`, {
+      method: "POST",
+      token,
+    });
     expect(again.status).toBe(200);
     expect(t.startedWorkflows).toEqual([id]);
 
     const hash = (await describeFiles(files))[0]!.hash;
-    const late = await call(t, `/api/ci/builds/${id}/files/${hash}`, { method: "PUT", token, raw: "x" });
+    const late = await call(t, `/api/ci/builds/${id}/files/${hash}`, {
+      method: "PUT",
+      token,
+      raw: "x",
+    });
     expect(late.status).toBe(409);
   });
 
@@ -468,9 +600,14 @@ describe("uploading a build", () => {
     const { id } = await upload(t, token, files, { branch: "main" });
     expect((await call(t, `/api/ci/builds/${id}`, { token })).status).toBe(200);
     expect((await call(t, `/api/ci/builds/${id}`, { token: other })).status).toBe(404);
-    expect((await call(t, `/api/ci/builds/${id}/finalize`, { method: "POST", token: other })).status).toBe(
-      404,
-    );
+    expect(
+      (
+        await call(t, `/api/ci/builds/${id}/finalize`, {
+          method: "POST",
+          token: other,
+        })
+      ).status,
+    ).toBe(404);
   });
 
   it("numbers builds per project", async () => {
@@ -519,7 +656,9 @@ describe("hosted Storybook", () => {
 
   it("answers a conditional request with 304", async () => {
     const etag = (await call(t, `${base}iframe.html`)).headers.get("etag")!;
-    const res = await call(t, `${base}iframe.html`, { headers: { "if-none-match": etag } });
+    const res = await call(t, `${base}iframe.html`, {
+      headers: { "if-none-match": etag },
+    });
     expect(res.status).toBe(304);
   });
 
@@ -528,7 +667,9 @@ describe("hosted Storybook", () => {
     expect(wrong).not.toBe(base);
     expect((await call(t, `${wrong}iframe.html`, { cookie })).status).toBe(404);
     expect((await call(t, `${base}missing.js`)).status).toBe(404);
-    const other = await build(t, token, storybook({ "a--a": {} }, { v: "2" }), { branch: "main" });
+    const other = await build(t, token, storybook({ "a--a": {} }, { v: "2" }), {
+      branch: "main",
+    });
     const token40 = base.split("/")[3];
     expect(
       (await call(t, `/_sb/${other}/${token40}/iframe.html`)).status,
@@ -543,7 +684,9 @@ describe("hosted Storybook", () => {
     expect(main.status).toBe(302);
     expect(main.headers.get("location")).toBe(`${base}index.html`);
 
-    const other = await call(t, "/api/projects/demo/storybook?branch=feature", { cookie });
+    const other = await call(t, "/api/projects/demo/storybook?branch=feature", {
+      cookie,
+    });
     expect(other.headers.get("location")).toContain(`/_sb/${feature.id}/`);
 
     expect((await call(t, "/api/projects/demo/storybook?branch=nope", { cookie })).status).toBe(404);
@@ -556,7 +699,9 @@ describe("images", () => {
     const token = await createProject(t, cookie);
     const png = solid(10, 10, [0, 0, 0]);
     fake.renders.set("a--a", png);
-    const id = await build(t, token, storybook({ "a--a": {} }), { branch: "main" });
+    const id = await build(t, token, storybook({ "a--a": {} }), {
+      branch: "main",
+    });
     const snap = (await detail(t, cookie, id)).snapshots[0];
     expect(snap.image).toBe(await sha256Hex(png));
 
@@ -572,5 +717,60 @@ describe("images", () => {
     expect((await call(t, `/img/${id}/${snap.id}/original`, { cookie })).status).toBe(404);
     expect((await call(t, `/img/${id}/not-an-id/current`, { cookie })).status).toBe(404);
     expect((await call(t, `/img/${id}/${snap.id}/baseline`, { cookie })).status).toBe(404);
+  });
+});
+
+describe("public demo", () => {
+  it("is disabled unless a project is configured", async () => {
+    expect((await call(t, "/api/demo")).status).toBe(404);
+    t.env.DEMO_PROJECT_ID = "demo";
+    expect(await json(await call(t, "/api/me"))).toMatchObject({
+      demo: { enabled: true, projectId: "demo" },
+    });
+    expect((await call(t, "/api/demo")).status).toBe(404);
+  });
+
+  it("exposes only the configured project's results and Storybook", async () => {
+    const demoToken = await createProject(t, cookie, "demo", {
+      repo: "nissy-dev/collima",
+    });
+    const privateToken = await createProject(t, cookie, "private");
+    const png = solid(10, 10, [31, 95, 209]);
+    fake.renders.set("button--primary", png);
+    const demoBuild = await build(t, demoToken, storybook({ "button--primary": {} }), { branch: "main" });
+    const privateBuild = await build(t, privateToken, storybook({ "button--primary": {} }), {
+      branch: "main",
+    });
+    t.env.DEMO_PROJECT_ID = "demo";
+
+    const project = await json(await call(t, "/api/demo"));
+    expect(project.project).toMatchObject({
+      id: "demo",
+      repo: "nissy-dev/collima",
+    });
+    expect(project.builds.map((item: Json) => item.id)).toEqual([demoBuild]);
+
+    const detailRes = await call(t, `/api/demo/builds/${demoBuild}`);
+    expect(detailRes.status).toBe(200);
+    const demoDetail = await json(detailRes);
+    const snapshot = demoDetail.snapshots[0];
+    expect(demoDetail).toMatchObject({
+      project: { id: "demo" },
+      build: { id: demoBuild },
+    });
+    expect((await call(t, `/api/demo/builds/${privateBuild}`)).status).toBe(404);
+
+    const image = await call(t, `/api/demo/img/${demoBuild}/${snapshot.id}/current`);
+    expect(new Uint8Array(await image.arrayBuffer())).toEqual(png);
+    const privateDetail = await detail(t, cookie, privateBuild);
+    expect(
+      (await call(t, `/api/demo/img/${privateBuild}/${privateDetail.snapshots[0].id}/current`)).status,
+    ).toBe(404);
+
+    const storybookRes = await call(t, "/api/demo/storybook");
+    expect(storybookRes.status).toBe(302);
+    expect(storybookRes.headers.get("location")).toContain(`/_sb/${demoBuild}/`);
+    expect((await call(t, "/api/demo", { method: "POST" })).status).toBe(401);
+    expect((await call(t, `/api/builds/${demoBuild}/review`, { method: "POST" })).status).toBe(401);
   });
 });

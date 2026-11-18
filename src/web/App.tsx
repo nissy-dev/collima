@@ -11,10 +11,49 @@ import { ProjectPage } from "./pages/ProjectPage";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import { TokensPage } from "./pages/TokensPage";
 
+function NotFound({ homeLabel }: { homeLabel: string }) {
+  return (
+    <Page>
+      <h1>Page not found</h1>
+      <Link href="/">Go to {homeLabel}</Link>
+    </Page>
+  );
+}
+
+function DemoApp({ projectId }: { projectId: string }) {
+  return (
+    <>
+      <header className={styles.topbar}>
+        <Link href="/" className={styles.brand}>
+          Visual tests
+        </Link>
+        <span className={styles.spacer} />
+        <Muted>Public demo</Muted>
+      </header>
+      <Switch>
+        <Route path="/">{() => <ProjectPage id={projectId} readOnly />}</Route>
+        <Route path="/projects/:id">
+          {(params) =>
+            params.id === projectId ? <ProjectPage id={projectId} readOnly /> : <NotFound homeLabel="demo" />
+          }
+        </Route>
+        <Route path="/builds/:id">{(params) => <BuildPage id={params.id} readOnly />}</Route>
+        <Route>{() => <NotFound homeLabel="demo" />}</Route>
+      </Switch>
+    </>
+  );
+}
+
 export function App() {
   const { data: me, reload } = useResource<Me>("/api/me");
   if (!me) return null;
-  if (!me.identity) return <LoginPage me={me} onDone={reload} />;
+  if (!me.identity) {
+    return me.demo.enabled ? (
+      <DemoApp projectId={me.demo.projectId} />
+    ) : (
+      <LoginPage me={me} onDone={reload} />
+    );
+  }
 
   const signOut = async () => {
     await api("/api/auth/logout", { method: "POST" });
@@ -42,12 +81,7 @@ export function App() {
         <Route path="/projects/:id">{(p) => <ProjectPage id={p.id} />}</Route>
         <Route path="/builds/:id">{(p) => <BuildPage id={p.id} />}</Route>
         <Route path="/tokens" component={TokensPage} />
-        <Route>
-          <Page>
-            <h1>Page not found</h1>
-            <Link href="/">Go to projects</Link>
-          </Page>
-        </Route>
+        <Route>{() => <NotFound homeLabel="projects" />}</Route>
       </Switch>
     </>
   );

@@ -1,5 +1,14 @@
 import { useState } from "react";
-import { api, type Build, inProgress, type Project, timeAgo, useResource } from "../api";
+import {
+  api,
+  type Build,
+  inProgress,
+  type Project,
+  projectPath,
+  storybookPath,
+  timeAgo,
+  useResource,
+} from "../api";
 import { Button, ButtonLink } from "../components/Button";
 import { StatusChip } from "../components/Chip";
 import { ErrorNote } from "../components/ErrorNote";
@@ -8,8 +17,8 @@ import { Row, RowMain, Rows } from "../components/Rows";
 import { SetupSnippet } from "../components/SetupSnippet";
 import { Lede, Muted } from "../components/Text";
 
-export function ProjectPage({ id }: { id: string }) {
-  const { data, error } = useResource<{ project: Project; builds: Build[] }>(`/api/projects/${id}`, (d) =>
+export function ProjectPage({ id, readOnly = false }: { id: string; readOnly?: boolean }) {
+  const { data, error } = useResource<{ project: Project; builds: Build[] }>(projectPath(id, readOnly), (d) =>
     d.builds.some((b) => inProgress(b.status)),
   );
   const [token, setToken] = useState<string | null>(null);
@@ -25,13 +34,15 @@ export function ProjectPage({ id }: { id: string }) {
 
   const replaceToken = async () => {
     if (!confirm("Replace the upload token? CI keeps failing until you update the VRT_TOKEN secret.")) return;
-    const res = await api<{ token: string }>(`/api/projects/${id}/token`, { method: "POST" });
+    const res = await api<{ token: string }>(`/api/projects/${id}/token`, {
+      method: "POST",
+    });
     setToken(res.token);
   };
 
   return (
     <Page>
-      <Crumbs items={[{ href: "/", label: "Projects" }]} />
+      <Crumbs items={[{ href: "/", label: readOnly ? "Demo" : "Projects" }]} />
       <PageHead
         title={project.name}
         detail={
@@ -42,15 +53,15 @@ export function ProjectPage({ id }: { id: string }) {
         actions={
           <>
             {builds.length > 0 && (
-              <ButtonLink href={`/api/projects/${id}/storybook`} target="_blank" rel="noreferrer">
+              <ButtonLink href={storybookPath(id, readOnly)} target="_blank" rel="noreferrer">
                 Open latest Storybook
               </ButtonLink>
             )}
-            <Button onClick={replaceToken}>Replace upload token</Button>
+            {!readOnly && <Button onClick={replaceToken}>Replace upload token</Button>}
           </>
         }
       />
-      {token && <SetupSnippet token={token} origin={location.origin} />}
+      {!readOnly && token && <SetupSnippet token={token} origin={location.origin} />}
 
       {builds.length === 0 ? (
         <Lede>

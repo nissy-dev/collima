@@ -15,6 +15,7 @@ export type SnapshotStatus = "queued" | "captured" | "unchanged" | "changed" | "
 export interface Me {
   identity: { sub: string; name: string; provider: string } | null;
   auth: { github: boolean; access: boolean; dev: boolean };
+  demo: { enabled: false } | { enabled: true; projectId: string };
   updateAvailable: boolean;
 }
 
@@ -97,6 +98,18 @@ export interface BuildDetail {
   storybookUrl: string;
   snapshots: Snapshot[];
 }
+
+export const projectPath = (projectId: string, demo: boolean) =>
+  demo ? "/api/demo" : `/api/projects/${projectId}`;
+
+export const buildPath = (buildId: string, demo: boolean) =>
+  demo ? `/api/demo/builds/${buildId}` : `/api/builds/${buildId}`;
+
+export const imagePath = (buildId: string, snapshotId: number, kind: ImageKind, demo: boolean) =>
+  demo ? `/api/demo/img/${buildId}/${snapshotId}/${kind}` : `/img/${buildId}/${snapshotId}/${kind}`;
+
+export const storybookPath = (projectId: string, demo: boolean) =>
+  demo ? "/api/demo/storybook" : `/api/projects/${projectId}/storybook`;
 
 export class ApiError extends Error {
   constructor(

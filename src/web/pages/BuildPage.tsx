@@ -3,7 +3,9 @@ import { Link } from "wouter";
 import {
   api,
   type BuildDetail,
+  buildPath,
   type ImageKind,
+  imagePath,
   inProgress,
   type Snapshot,
   timeAgo,
@@ -21,7 +23,11 @@ import styles from "./BuildPage.module.css";
 
 type Filter = "review" | "changed" | "new" | "removed" | "error" | "unchanged";
 
-const FILTERS: { key: Filter; label: string; match: (s: Snapshot) => boolean }[] = [
+const FILTERS: {
+  key: Filter;
+  label: string;
+  match: (s: Snapshot) => boolean;
+}[] = [
   {
     key: "review",
     label: "To review",
@@ -31,7 +37,11 @@ const FILTERS: { key: Filter; label: string; match: (s: Snapshot) => boolean }[]
   { key: "new", label: "New", match: (s) => s.status === "new" },
   { key: "removed", label: "Removed", match: (s) => s.status === "removed" },
   { key: "error", label: "Errors", match: (s) => s.status === "error" },
-  { key: "unchanged", label: "Unchanged", match: (s) => s.status === "unchanged" },
+  {
+    key: "unchanged",
+    label: "Unchanged",
+    match: (s) => s.status === "unchanged",
+  },
 ];
 
 function BaselineNote({ baseline, running }: { baseline: BuildDetail["baseline"]; running: boolean }) {
@@ -63,7 +73,10 @@ function useReview(id: string, reload: () => Promise<unknown>) {
     async (snapshotIds, value) => {
       setActionError(null);
       try {
-        await api(`/api/builds/${id}/review`, { method: "POST", body: { snapshotIds, review: value } });
+        await api(`/api/builds/${id}/review`, {
+          method: "POST",
+          body: { snapshotIds, review: value },
+        });
         await reload();
       } catch (err) {
         setActionError(err instanceof Error ? err.message : "The review was not saved.");
@@ -76,10 +89,12 @@ function useReview(id: string, reload: () => Promise<unknown>) {
 
 function BuildHead({
   data,
+  readOnly,
   reviewable,
   review,
 }: {
   data: BuildDetail;
+  readOnly: boolean;
   reviewable: boolean;
   review: ReviewAction;
 }) {
@@ -88,7 +103,7 @@ function BuildHead({
     <>
       <Crumbs
         items={[
-          { href: "/", label: "Projects" },
+          { href: "/", label: readOnly ? "Demo" : "Projects" },
           { href: `/projects/${project.id}`, label: project.name },
         ]}
       />
@@ -132,8 +147,8 @@ function BuildNotes({ data, actionError }: { data: BuildDetail; actionError: str
   );
 }
 
-export function BuildPage({ id }: { id: string }) {
-  const { data, error, reload } = useResource<BuildDetail>(`/api/builds/${id}`, (d) =>
+export function BuildPage({ id, readOnly = false }: { id: string; readOnly?: boolean }) {
+  const { data, error, reload } = useResource<BuildDetail>(buildPath(id, readOnly), (d) =>
     inProgress(d.build.status),
   );
   const [filter, setFilter] = useState<Filter | null>(null);
@@ -142,7 +157,11 @@ export function BuildPage({ id }: { id: string }) {
 
   const snapshots = data?.snapshots ?? [];
   const tabs = useMemo(
-    () => FILTERS.map((f) => ({ ...f, count: snapshots.filter(f.match).length })).filter((f) => f.count > 0),
+    () =>
+      FILTERS.map((f) => ({
+        ...f,
+        count: snapshots.filter(f.match).length,
+      })).filter((f) => f.count > 0),
     [snapshots],
   );
   const active = tabs.find((f) => f.key === filter) ?? tabs[0];
@@ -157,9 +176,9 @@ export function BuildPage({ id }: { id: string }) {
   }
   if (!data) return null;
   const { build } = data;
-  const reviewable = ["pending", "accepted", "rejected"].includes(build.status);
+  const reviewable = !readOnly && ["pending", "accepted", "rejected"].includes(build.status);
   const open = openId === null ? null : (snapshots.find((s) => s.id === openId) ?? null);
-  const imageUrl = (snapshotId: number, kind: ImageKind) => `/img/${build.id}/${snapshotId}/${kind}`;
+  const imageUrl = (snapshotId: number, kind: ImageKind) => imagePath(build.id, snapshotId, kind, readOnly);
   const thumbUrl = (s: Snapshot) => {
     if (s.image) return imageUrl(s.id, "current");
     return s.baseline ? imageUrl(s.id, "baseline") : null;
@@ -167,7 +186,7 @@ export function BuildPage({ id }: { id: string }) {
 
   return (
     <Page>
-      <BuildHead data={data} reviewable={reviewable} review={review} />
+      <BuildHead data={data} readOnly={readOnly} reviewable={reviewable} review={review} />
       <BuildNotes data={data} actionError={actionError} />
 
       <Tabs tabs={tabs} active={active?.key} onSelect={setFilter} />

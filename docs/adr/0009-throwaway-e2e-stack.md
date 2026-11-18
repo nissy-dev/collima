@@ -49,7 +49,8 @@ runs the same command on `workflow_dispatch` with those values from repository s
 
 Each run creates and deletes real Cloudflare resources and uses Browser Rendering time. The free plan
 includes 10 minutes a day, and the run captures two builds of a few stories. The token needs to edit
-Workers, D1, R2 and Browser Rendering in the account, and the run writes to a database it created.
+Workers, D1 and R2 in the account, and the run writes to a database it created. Browser Rendering is
+used by the deployed Worker's binding and requires no separate API token permission.
 
 If the process is killed before the teardown runs, resources named `collima-e2e-*` can remain. They
 are safe to delete by hand, and their names show which run made them. Workflow instances of a deleted

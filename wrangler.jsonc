@@ -39,6 +39,8 @@
   "vars": {
     // Public origin of this deployment. Leave empty to use the origin of the incoming request.
     "PUBLIC_URL": "",
+    // Empty keeps every project behind sign-in. Set one project ID to publish its read-only demo.
+    "DEMO_PROJECT_ID": "",
     // Template commit this deployment contains. `pnpm deploy` sets it; empty hides the update notice.
     "TEMPLATE_REVISION": "",
     // Capture speed: browsers per build x pages per browser run in parallel.

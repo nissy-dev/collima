@@ -97,6 +97,34 @@ node cli/vrt.mjs upload storybook-static --url https://... --token vrt_... --bra
 
 The exit code is `0` when nothing changed or every change is accepted, `1` when changes wait for a review or were rejected, and `2` when the build failed.
 
+## Public demo deployment
+
+The **Demo** workflow deploys this repository's Storybook as an anonymous, read-only showcase. It
+uses persistent resources named `collima-demo`, keeps build history between runs, and updates on every
+push to `main`. Anonymous visitors can see the configured project's builds, screenshots, diffs and
+hosted Storybooks. They cannot upload, review, manage tokens or use MCP.
+
+The deploy job runs only in nissy-dev/collima. Forks and copied repositories keep the workflow but
+skip the job, so they need none of the demo secrets below.
+
+Add these repository secrets before running the workflow:
+
+| Secret                  | Value                                                                                                                   |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `CLOUDFLARE_ACCOUNT_ID` | The account that owns the demo stack                                                                                    |
+| `CLOUDFLARE_API_TOKEN`  | An account-scoped token with Workers Scripts: Edit, D1: Edit and Workers R2 Storage: Edit. It needs no Zone permissions |
+| `DEMO_VRT_TOKEN`        | A private project upload token matching `vrt_` followed by 48 lowercase hex digits                                      |
+
+Generate the upload token once and save it directly as the GitHub secret:
+
+```sh
+node -e 'console.log(`vrt_${require("node:crypto").randomBytes(24).toString("hex")}`)'
+```
+
+Run the **Demo** workflow manually for the first deployment. Later runs find or create the same D1
+database and R2 bucket, apply migrations, seed the `collima` project with only the token hash, deploy
+the Worker and upload the current Storybook. The command never deletes the demo stack.
+
 ## Updating a deployment
 
 The Deploy button is only for the first deployment. Pressing it again creates a second Worker and an empty database.
@@ -289,7 +317,7 @@ pnpm install
 CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... pnpm e2e
 ```
 
-The token needs to edit Workers, D1, R2 and Browser Rendering in that account. Each run creates a Worker, a D1 database and an R2 bucket named `collima-e2e-<8 hex>`; the run deletes them at the end, even when the flow fails. If the process is killed, delete resources with that name by hand. The run uses some Browser Rendering time, which the free plan includes up to 10 minutes a day.
+The token needs Workers Scripts: Edit, D1: Edit and Workers R2 Storage: Edit in that account. It needs no Zone permissions. Each run creates a Worker, a D1 database and an R2 bucket named `collima-e2e-<8 hex>`; the run deletes them at the end, even when the flow fails. If the process is killed, delete resources with that name by hand. The run uses some Browser Rendering time, which the free plan includes up to 10 minutes a day; the Worker uses it through its binding, so the deployment token needs no separate Browser Rendering permission.
 
 In CI, run the **E2E** workflow (`.github/workflows/e2e.yml`) from the Actions tab. It needs the repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. It runs only when started by hand.
 

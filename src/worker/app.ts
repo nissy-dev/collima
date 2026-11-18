@@ -9,6 +9,7 @@ import {
   logout,
   resolveIdentity,
 } from "./auth";
+import { demoAvailability, latestDemoBuildId, readDemoBuild, readDemoImage, readDemoProject } from "./demo";
 import type { ApiTokenRow, BuildRow, Env, ProjectRow, SnapshotRow } from "./env";
 import { browserMsToday, limits } from "./limits";
 import { MCP_TOKEN_PREFIX, mcp } from "./mcp";
@@ -43,6 +44,7 @@ app.get("/api/me", async (c) => {
   return c.json({
     identity,
     auth: authModes(c.env, c.req.url),
+    demo: demoAvailability(c.env),
     updateAvailable: await templateUpdateAvailable(c.env),
   });
 });
@@ -239,7 +241,9 @@ ci.put("/builds/:id/files/:hash", async (c) => {
     .run();
   if (reserved.meta.changes === 0) {
     return c.json(
-      { error: `The Storybook is above the limit of ${maxBuildBytes / 1024 / 1024} MB (MAX_BUILD_MB).` },
+      {
+        error: `The Storybook is above the limit of ${maxBuildBytes / 1024 / 1024} MB (MAX_BUILD_MB).`,
+      },
       413,
     );
   }
@@ -293,14 +297,20 @@ ci.post("/builds/:id/finalize", async (c) => {
     .all<{ hash: string }>();
   if (results.length > 0) {
     return c.json(
-      { error: `${results.length} files have not been uploaded`, missing: results.map((r) => r.hash) },
+      {
+        error: `${results.length} files have not been uploaded`,
+        missing: results.map((r) => r.hash),
+      },
       409,
     );
   }
 
   if (await claimUploadingBuild(c.env, build.id)) {
     await supersedeOlderBuilds(c.env, build);
-    await c.env.CAPTURE_WORKFLOW.create({ id: build.id, params: { buildId: build.id } });
+    await c.env.CAPTURE_WORKFLOW.create({
+      id: build.id,
+      params: { buildId: build.id },
+    });
   }
   return c.json({ ok: true, url: buildUrl(build) });
 });
@@ -424,13 +434,84 @@ function publicBuild(b: BuildRow) {
   };
 }
 
+function publicSnapshot(s: SnapshotRow) {
+  return {
+    id: s.id,
+    storyId: s.story_id,
+    title: s.title,
+    name: s.name,
+    viewport: s.viewport,
+    status: s.status,
+    image: s.image_hash,
+    baseline: s.baseline_hash,
+    diff: s.diff_hash,
+    diffPixels: s.diff_pixels,
+    width: s.width,
+    height: s.height,
+    review: s.review,
+    reviewedBy: s.reviewed_by,
+    error: s.error,
+  };
+}
+
+app.get("/api/demo", async (c) => {
+  const data = await readDemoProject(c.env);
+  if (!data) return c.json({ error: "Demo not found" }, 404);
+  return c.json({
+    project: publicProject(data.project),
+    builds: data.builds.map((build) => ({
+      ...publicBuild(build),
+      total: build.total,
+      changes: build.changes,
+    })),
+  });
+});
+
+app.get("/api/demo/builds/:id", async (c) => {
+  const data = await readDemoBuild(c.env, c.req.param("id"));
+  if (!data) return c.json({ error: "Build not found" }, 404);
+  return c.json({
+    project: publicProject(data.project),
+    build: publicBuild(data.build),
+    baseline: data.baseline,
+    counts: await countSnapshots(c.env, data.build.id),
+    storybookUrl: `/_sb/${data.build.id}/${await storybookToken(c.env, data.build.id, "view")}/index.html`,
+    snapshots: data.snapshots.map(publicSnapshot),
+  });
+});
+
+app.get("/api/demo/img/:buildId/:snapshotId/:kind", async (c) => {
+  const { buildId, snapshotId, kind } = c.req.param();
+  if (!/^\d+$/.test(snapshotId) || !IMAGE_KINDS.includes(kind as ImageKind)) return c.text("Not found", 404);
+  const object = await readDemoImage(c.env, buildId, Number(snapshotId), kind as ImageKind);
+  if (!object) return c.text("Not found", 404);
+  return new Response(object.body, {
+    headers: {
+      "content-type": "image/png",
+      "cache-control": "public, max-age=31536000, immutable",
+    },
+  });
+});
+
+app.get("/api/demo/storybook", async (c) => {
+  const buildId = await latestDemoBuildId(c.env, c.req.query("branch"));
+  if (!buildId) return c.json({ error: "Demo build not found" }, 404);
+  return c.redirect(`/_sb/${buildId}/${await storybookToken(c.env, buildId, "view")}/index.html`);
+});
+
 api.get("/projects", async (c) => {
   const { results } = await c.env.DB.prepare(
     `SELECT p.*, (SELECT COUNT(*) FROM builds b WHERE b.project_id = p.id) AS build_count,
             (SELECT status FROM builds b WHERE b.project_id = p.id ORDER BY number DESC LIMIT 1) AS last_status,
             (SELECT created_at FROM builds b WHERE b.project_id = p.id ORDER BY number DESC LIMIT 1) AS last_build_at
      FROM projects p ORDER BY p.created_at DESC`,
-  ).all<ProjectRow & { build_count: number; last_status: string | null; last_build_at: number | null }>();
+  ).all<
+    ProjectRow & {
+      build_count: number;
+      last_status: string | null;
+      last_build_at: number | null;
+    }
+  >();
   return c.json({
     projects: results.map((p) => ({
       ...publicProject(p),
@@ -448,7 +529,12 @@ api.get("/projects", async (c) => {
 });
 
 api.post("/projects", async (c) => {
-  const body = await c.req.json<{ id?: string; name?: string; repo?: string; defaultBranch?: string }>();
+  const body = await c.req.json<{
+    id?: string;
+    name?: string;
+    repo?: string;
+    defaultBranch?: string;
+  }>();
   const id = body.id?.trim() ?? "";
   if (!PROJECT_ID_RE.test(id)) {
     return c.json({ error: "ID must be lowercase letters, digits and hyphens" }, 400);
@@ -504,7 +590,11 @@ api.get("/projects/:id", async (c) => {
     .all<BuildRow & { total: number; changes: number }>();
   return c.json({
     project: publicProject(project),
-    builds: results.map((b) => ({ ...publicBuild(b), total: b.total, changes: b.changes })),
+    builds: results.map((b) => ({
+      ...publicBuild(b),
+      total: b.total,
+      changes: b.changes,
+    })),
   });
 });
 
@@ -549,23 +639,7 @@ api.get("/builds/:id", async (c) => {
     baseline,
     counts: await countSnapshots(c.env, build.id),
     storybookUrl: `/_sb/${build.id}/${await storybookToken(c.env, build.id, "view")}/index.html`,
-    snapshots: results.map((s) => ({
-      id: s.id,
-      storyId: s.story_id,
-      title: s.title,
-      name: s.name,
-      viewport: s.viewport,
-      status: s.status,
-      image: s.image_hash,
-      baseline: s.baseline_hash,
-      diff: s.diff_hash,
-      diffPixels: s.diff_pixels,
-      width: s.width,
-      height: s.height,
-      review: s.review,
-      reviewedBy: s.reviewed_by,
-      error: s.error,
-    })),
+    snapshots: results.map(publicSnapshot),
   });
 });
 
@@ -575,7 +649,10 @@ api.post("/builds/:id/review", async (c) => {
     .first<BuildRow>();
   if (!build) return c.json({ error: "Build not found" }, 404);
   if (!isReviewable(build)) return c.json({ error: `A ${build.status} build cannot be reviewed` }, 409);
-  const body = await c.req.json<{ snapshotIds?: number[]; review?: "accepted" | "rejected" | null }>();
+  const body = await c.req.json<{
+    snapshotIds?: number[];
+    review?: "accepted" | "rejected" | null;
+  }>();
   const review = body.review ?? null;
   if (review !== null && review !== "accepted" && review !== "rejected") {
     return c.json({ error: "review must be accepted, rejected or null" }, 400);
@@ -612,7 +689,12 @@ api.post("/tokens", async (c) => {
   if (!name || name.length > 100) return c.json({ error: "Name must be 1 to 100 characters" }, 400);
   const count = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM api_tokens").first<{ n: number }>();
   if ((count?.n ?? 0) >= MAX_API_TOKENS) {
-    return c.json({ error: `There are already ${MAX_API_TOKENS} tokens. Revoke one first.` }, 409);
+    return c.json(
+      {
+        error: `There are already ${MAX_API_TOKENS} tokens. Revoke one first.`,
+      },
+      409,
+    );
   }
   const id = randomHex(8);
   const token = `${MCP_TOKEN_PREFIX}${randomHex(24)}`;
