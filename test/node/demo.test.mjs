@@ -20,6 +20,13 @@ const BUILT = {
   ],
   r2_buckets: [{ binding: "BUCKET", bucket_name: "collima" }],
   browser: { binding: "BROWSER" },
+  workflows: [
+    {
+      name: "vrt-capture",
+      binding: "CAPTURE_WORKFLOW",
+      class_name: "CaptureWorkflow",
+    },
+  ],
   vars: {
     PUBLIC_URL: "https://private.example",
     GITHUB_ALLOWED_USERS: "octocat",
@@ -34,6 +41,7 @@ describe("demo deployment", () => {
       database: "collima-demo",
       bucket: "collima-demo",
       project: "collima",
+      workflow: "collima-demo-capture",
     });
     expect(config.name).toBe("collima-demo");
     expect(config.d1_databases[0]).toMatchObject({
@@ -41,6 +49,11 @@ describe("demo deployment", () => {
       database_id: "db-uuid",
     });
     expect(config.r2_buckets[0]).toMatchObject({ bucket_name: "collima-demo" });
+    expect(config.workflows[0]).toMatchObject({
+      name: "collima-demo-capture",
+      binding: "CAPTURE_WORKFLOW",
+      class_name: "CaptureWorkflow",
+    });
     expect(config.vars).toMatchObject({
       PUBLIC_URL: "",
       DEMO_PROJECT_ID: "collima",

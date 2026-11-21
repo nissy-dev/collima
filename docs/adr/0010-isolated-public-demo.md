@@ -18,10 +18,11 @@ scope from `Env` rather than accepting a project ID from a route.
 
 A Node deployment command owns the persistent stack lifecycle. It finds or creates one fixed-name D1
 database and R2 bucket, applies migrations, inserts or updates the demo project with the hash of
-`DEMO_VRT_TOKEN`, deploys a fixed-name Worker, then uploads this repository's Storybook through the
-normal CLI. GitHub Actions calls that command on `main` and by manual dispatch, but the deploy job is
-restricted to the upstream repository and skips in forks or copied repositories. It never deletes the stack,
-and secrets stay in environment variables rather than generated configuration.
+`DEMO_VRT_TOKEN`, and deploys a fixed-name Worker with a fixed, demo-specific capture Workflow before
+uploading this repository's Storybook through the normal CLI. GitHub Actions calls that command on
+`main` and by manual dispatch, but the deploy job is restricted to the upstream repository and skips
+in forks or copied repositories. It never deletes the stack, and secrets stay in environment variables
+rather than generated configuration.
 
 The web app uses the demo API only when `GET /api/me` reports the demo as enabled and there is no
 signed-in identity. Demo pages receive an explicit read-only mode that removes token replacement and

@@ -14,6 +14,7 @@ export const DEMO_NAMES = {
   database: "collima-demo",
   bucket: "collima-demo",
   project: "collima",
+  workflow: "collima-demo-capture",
 };
 
 export function validDemoToken(token) {
@@ -21,8 +22,8 @@ export function validDemoToken(token) {
 }
 
 export function demoConfig(built, databaseId) {
-  if (built.d1_databases?.length !== 1 || built.r2_buckets?.length !== 1) {
-    throw new Error("The built config must have exactly one D1 database and one R2 bucket");
+  if (built.d1_databases?.length !== 1 || built.r2_buckets?.length !== 1 || built.workflows?.length !== 1) {
+    throw new Error("The built config must have exactly one D1 database, one R2 bucket and one Workflow");
   }
   return {
     ...built,
@@ -35,6 +36,10 @@ export function demoConfig(built, databaseId) {
     r2_buckets: built.r2_buckets.map((bucket) => ({
       ...bucket,
       bucket_name: DEMO_NAMES.bucket,
+    })),
+    workflows: built.workflows.map((workflow) => ({
+      ...workflow,
+      name: DEMO_NAMES.workflow,
     })),
     vars: {
       ...built.vars,

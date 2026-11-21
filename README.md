@@ -99,8 +99,9 @@ The exit code is `0` when nothing changed or every change is accepted, `1` when 
 
 ## Public demo deployment
 
-The **Demo** workflow deploys this repository's Storybook as an anonymous, read-only showcase. It
-uses persistent resources named `collima-demo`, keeps build history between runs, and updates on every
+The **Demo** workflow deploys this repository's Storybook as an anonymous, read-only showcase. Its
+Worker, D1 database and R2 bucket are named `collima-demo`, and its capture Workflow is named
+`collima-demo-capture`. These persistent resources keep build history between runs and update on every
 push to `main`. Anonymous visitors can see the configured project's builds, screenshots, diffs and
 hosted Storybooks. They cannot upload, review, manage tokens or use MCP.
 
