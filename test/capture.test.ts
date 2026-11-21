@@ -1,16 +1,30 @@
 import puppeteer from "@cloudflare/puppeteer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { acquireBrowser, captureStory, closeBrowser } from "../src/worker/capture";
+import {
+  acquireBrowser,
+  browserCloseReason,
+  captureStory,
+  closeBrowser,
+  openCapturePage,
+} from "../src/worker/capture";
 import type { Env } from "../src/worker/env";
 import { LOOKS_RENDERED, RENDER_STATE, SETTLE } from "../src/worker/inpage";
 
 const client = {
   connect: vi.spyOn(puppeteer, "connect"),
+  history: vi.spyOn(puppeteer, "history"),
+  limits: vi.spyOn(puppeteer, "limits"),
   launch: vi.spyOn(puppeteer, "launch"),
   sessions: vi.spyOn(puppeteer, "sessions"),
 };
 const env = { BROWSER: {} } as Env;
 const bytes = (...values: number[]) => new Uint8Array(values);
+const acquire = acquireBrowser as unknown as (
+  env: Env,
+  sessionId: string | null,
+  maxConcurrent: number,
+  allowedHost: string,
+) => ReturnType<typeof acquireBrowser>;
 
 interface PageScript {
   status?: number;
@@ -47,7 +61,9 @@ function fakePage(script: PageScript = {}) {
 }
 
 const capture = (page: ReturnType<typeof fakePage>) =>
-  captureStory(page as never, { url: "https://vrt.test/_sb/b/t/iframe.html?id=a--a" });
+  captureStory(page as never, {
+    url: "https://vrt.test/_sb/b/t/iframe.html?id=a--a",
+  });
 
 describe("captureStory", () => {
   it("returns a screenshot cropped to the height of the content", async () => {
@@ -83,12 +99,18 @@ describe("captureStory", () => {
 
   it("reports the error a story threw, without retrying", async () => {
     const page = fakePage({ state: "error:TypeError: x is undefined" });
-    expect(await capture(page)).toEqual({ ok: false, error: "TypeError: x is undefined", retryable: false });
+    expect(await capture(page)).toEqual({
+      ok: false,
+      error: "TypeError: x is undefined",
+      retryable: false,
+    });
     expect(page.clips).toEqual([]);
   });
 
   it("marks a navigation timeout as worth retrying", async () => {
-    const page = fakePage({ gotoError: new Error("Navigation timeout of 30000 ms exceeded") });
+    const page = fakePage({
+      gotoError: new Error("Navigation timeout of 30000 ms exceeded"),
+    });
     expect(await capture(page)).toMatchObject({ ok: false, retryable: true });
   });
 
@@ -133,6 +155,12 @@ describe("acquireBrowser", () => {
 
   beforeEach(() => {
     client.connect.mockReset();
+    client.limits.mockReset().mockResolvedValue({
+      activeSessions: [],
+      allowedBrowserAcquisitions: 1,
+      maxConcurrentSessions: 200,
+      timeUntilNextAllowedBrowserAcquisition: 0,
+    });
     client.launch.mockReset().mockResolvedValue(browser as never);
     client.sessions.mockReset().mockResolvedValue([]);
   });
@@ -142,33 +170,53 @@ describe("acquireBrowser", () => {
 
   it("reconnects to the browser of the previous step", async () => {
     client.connect.mockResolvedValue(browser as never);
-    expect(await acquireBrowser(env, "session-1", 10)).toBe(browser);
+    expect(await acquire(env, "session-1", 10, "vrt.test")).toBe(browser);
     expect(client.connect).toHaveBeenCalledWith(env.BROWSER, "session-1");
     expect(client.launch).not.toHaveBeenCalled();
   });
 
   it("launches a new browser when that session is gone", async () => {
     client.connect.mockRejectedValue(new Error("session not found"));
-    expect(await acquireBrowser(env, "session-1", 10)).toBe(browser);
+    expect(await acquire(env, "session-1", 10, "vrt.test")).toBe(browser);
     expect(client.launch).toHaveBeenCalledTimes(1);
   });
 
   it("lets an abandoned browser close itself after a minute", async () => {
-    await acquireBrowser(env, null, 10);
-    expect(client.launch).toHaveBeenCalledWith(env.BROWSER, { keep_alive: 60_000 });
+    await acquire(env, null, 10, "vrt.test");
+    expect(client.launch).toHaveBeenCalledWith(env.BROWSER, {
+      keep_alive: 60_000,
+      guardrails: { allowedDomains: ["vrt.test"] },
+    });
   });
 
   it("refuses to open more browsers than MAX_CONCURRENT_BROWSERS", async () => {
-    client.sessions.mockResolvedValue([{}, {}, {}] as never);
-    await expect(acquireBrowser(env, null, 3)).rejects.toThrow(/3 browsers are already open \(limit 3\)/);
+    client.limits.mockResolvedValue({ activeSessions: [{}, {}, {}] } as never);
+    await expect(acquire(env, null, 3, "vrt.test")).rejects.toThrow(
+      /3 browsers are already open \(limit 3\)/,
+    );
     expect(client.launch).not.toHaveBeenCalled();
 
-    expect(await acquireBrowser(env, null, 4)).toBe(browser);
+    expect(await acquire(env, null, 4, "vrt.test")).toBe(browser);
   });
 
-  it("still launches where open sessions cannot be listed", async () => {
-    client.sessions.mockRejectedValue(new Error("not supported"));
-    expect(await acquireBrowser(env, null, 1)).toBe(browser);
+  it("still launches where limits cannot be listed", async () => {
+    client.limits.mockRejectedValue(new Error("not supported"));
+    expect(await acquire(env, null, 1, "vrt.test")).toBe(browser);
+  });
+
+  it("waits for Browser Run's reported acquisition delay", async () => {
+    vi.useFakeTimers();
+    client.limits.mockResolvedValue({
+      activeSessions: [],
+      allowedBrowserAcquisitions: 0,
+      maxConcurrentSessions: 200,
+      timeUntilNextAllowedBrowserAcquisition: 20_000,
+    });
+    const result = acquire(env, null, 10, "vrt.test");
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect(client.launch).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await result).toBe(browser);
   });
 
   it("retries a launch that fails transiently", async () => {
@@ -177,7 +225,7 @@ describe("acquireBrowser", () => {
       .mockRejectedValueOnce(new Error("429 rate limit"))
       .mockRejectedValueOnce(new Error("429 rate limit"))
       .mockResolvedValue(browser as never);
-    const result = acquireBrowser(env, null, 10);
+    const result = acquire(env, null, 10, "vrt.test");
     await vi.advanceTimersByTimeAsync(10_000);
     expect(await result).toBe(browser);
     expect(client.launch).toHaveBeenCalledTimes(3);
@@ -186,10 +234,34 @@ describe("acquireBrowser", () => {
   it("gives up after four attempts", async () => {
     vi.useFakeTimers();
     client.launch.mockRejectedValue(new Error("429 rate limit"));
-    const result = expect(acquireBrowser(env, null, 10)).rejects.toThrow("429 rate limit");
+    const result = expect(acquire(env, null, 10, "vrt.test")).rejects.toThrow("429 rate limit");
     await vi.advanceTimersByTimeAsync(20_000);
     await result;
     expect(client.launch).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe("openCapturePage", () => {
+  it("isolates each page lane in its own browser context", async () => {
+    const page = {
+      createCDPSession: async () => ({ send: async () => {} }),
+      setViewport: async () => {},
+      screenshot: async () => bytes(1),
+      emulateMediaFeatures: async () => {},
+      evaluateOnNewDocument: async () => {},
+    };
+    const context = {
+      newPage: vi.fn().mockResolvedValue(page),
+      close: vi.fn(),
+    };
+    const browser = {
+      createBrowserContext: vi.fn().mockResolvedValue(context),
+      newPage: vi.fn(),
+    };
+
+    expect(await openCapturePage(browser as never, 1280)).toBe(page);
+    expect(browser.createBrowserContext).toHaveBeenCalledOnce();
+    expect(browser.newPage).not.toHaveBeenCalled();
   });
 });
 
@@ -206,5 +278,20 @@ describe("closeBrowser", () => {
     client.connect.mockClear();
     await closeBrowser(env, null);
     expect(client.connect).not.toHaveBeenCalled();
+  });
+});
+
+describe("browserCloseReason", () => {
+  it("returns the close reason for the failed session", async () => {
+    client.history.mockReset().mockResolvedValue([
+      { sessionId: "other", closeReasonText: "NormalClosure" },
+      { sessionId: "session-1", closeReasonText: "ChromiumCrashed" },
+    ] as never);
+    expect(await browserCloseReason(env, "session-1")).toBe("ChromiumCrashed");
+  });
+
+  it("returns null when history is unavailable", async () => {
+    client.history.mockReset().mockRejectedValue(new Error("unavailable"));
+    expect(await browserCloseReason(env, "session-1")).toBeNull();
   });
 });

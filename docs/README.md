@@ -33,3 +33,4 @@ new record and set the old one's status to `Superseded by NNNN`.
 - [0008. Record the template commit at deploy and compare it when the UI is opened](adr/0008-template-update-notice.md)
 - [0009. Test the deployed Worker end to end on a throwaway stack that the test deletes](adr/0009-throwaway-e2e-stack.md)
 - [0010. Isolate the public demo and deploy it as a reproducible persistent stack](adr/0010-isolated-public-demo.md)
+- [0011. Bound browser sessions capture untrusted stories in retryable batches](adr/0011-bound-browser-sessions.md)

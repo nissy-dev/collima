@@ -315,10 +315,12 @@ What these tests cannot tell you is whether real Chrome renders a story the same
 
 ```sh
 pnpm install
-CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... pnpm e2e
+cp .env.e2e.example .env.e2e
+# Replace the example op:// references with the vault, item and field names you use.
+pnpm e2e:local
 ```
 
-The token needs Workers Scripts Write, D1 Write and Workers R2 Storage Write in that account. Choose Workers Scripts, not Workers Editor. It needs no Zone permissions. Each run creates a Worker, a D1 database and an R2 bucket named `collima-e2e-<8 hex>`; the run deletes them at the end, even when the flow fails. If the process is killed, delete resources with that name by hand. The run uses some Browser Rendering time, which the free plan includes up to 10 minutes a day; the Worker uses it through its binding, so the deployment token needs no separate Browser Rendering permission.
+Local runs require the [1Password CLI](https://developer.1password.com/docs/cli/) signed in. `.env.e2e` contains only `op://` secret references and is ignored by Git. The token needs Workers Scripts Write, D1 Write and Workers R2 Storage Write in that account. Choose Workers Scripts, not Workers Editor. It needs no Zone permissions. Each run creates a Worker, a D1 database and an R2 bucket named `collima-e2e-<8 hex>`; the run deletes them at the end, even when the flow fails. If the process is killed, delete resources with that name by hand. The run uses some Browser Rendering time, which the free plan includes up to 10 minutes a day; the Worker uses it through its binding, so the deployment token needs no separate Browser Rendering permission.
 
 In CI, run the **E2E** workflow (`.github/workflows/e2e.yml`) from the Actions tab. It needs the repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. It runs only when started by hand.
 

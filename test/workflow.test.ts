@@ -1,5 +1,6 @@
 import { introspectWorkflowInstance } from "cloudflare:test";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { CAPTURE_STEP_OPTIONS } from "../src/worker/workflow";
 import { fake, installFakeCapture } from "./fake-capture";
 import {
   createProject,
@@ -45,6 +46,13 @@ async function buildWithEngine(files: Files, branch: string): Promise<string> {
 }
 
 describe("capture workflow on the Workflows engine", () => {
+  it("bounds retries after browser acquisition has handled rate limits", () => {
+    expect(CAPTURE_STEP_OPTIONS).toEqual({
+      retries: { limit: 3, delay: "1 second", backoff: "constant" },
+      timeout: "10 minutes",
+    });
+  });
+
   it("captures, compares and settles a build", async () => {
     fake.renders.set("a--a", solid(40, 20, [255, 255, 255]));
     fake.renders.set("b--b", solid(40, 20, [255, 255, 255]));

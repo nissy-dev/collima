@@ -20,7 +20,13 @@ const KINDS = {
 const records = Object.entries(KINDS).flatMap(([kind, rules]) =>
   readdirSync(new URL(`docs/${kind}/`, ROOT))
     .filter((name) => name.endsWith(".md") && !name.startsWith("0000-"))
-    .map((name) => ({ kind, rules, name, path: `docs/${kind}/${name}`, text: read(`docs/${kind}/${name}`) })),
+    .map((name) => ({
+      kind,
+      rules,
+      name,
+      path: `docs/${kind}/${name}`,
+      text: read(`docs/${kind}/${name}`),
+    })),
 );
 
 function sectionsOf(text) {

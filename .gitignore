@@ -69,6 +69,7 @@ web_modules/
 .env
 .env.*
 !.env.example
+!.env.e2e.example
 
 # Cloudflare
 .wrangler

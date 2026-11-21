@@ -26,7 +26,7 @@ when it is missing.
    (`HASH_RE`, the manifest) before use.
 4. **Input.** Values reach SQL only as bound parameters:
    `rg -n 'prepare\(`' src/worker`and check that no`${...}`in a query holds request data. R2 keys
-   come only from`keys.*`in`src/worker/storage.ts` with validated parts.
+come only from`keys.\*`in`src/worker/storage.ts` with validated parts.
 5. **Spending.** Nothing a caller sends opens browsers, stores data or starts workflows without a
    limit from `src/worker/limits.ts`: snapshots per build, build size, concurrent browsers,
    browser minutes per day, retention.

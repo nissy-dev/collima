@@ -15,6 +15,11 @@ import {
   reportStarted,
 } from "./pipeline";
 
+export const CAPTURE_STEP_OPTIONS = {
+  retries: { limit: 3, delay: "1 second", backoff: "constant" },
+  timeout: "10 minutes",
+} as const;
+
 /** Steps are idempotent, so a retry resumes after the last step that finished. */
 export class CaptureWorkflow extends WorkflowEntrypoint<Env, CaptureParams> {
   async run(event: WorkflowEvent<CaptureParams>, step: WorkflowStep) {
@@ -39,8 +44,7 @@ export async function runCapture(env: Env, buildId: string, step: WorkflowStep):
       for (let i = 0; ; i++) {
         const batch: { remaining: number; sessionId: string | null } = await step.do(
           `capture ${index + 1}/${count} #${i}`,
-          // Workers Free starts one browser per 20s; retries also wait for a free browser.
-          { retries: { limit: 10, delay: "30 seconds", backoff: "constant" }, timeout: "10 minutes" },
+          CAPTURE_STEP_OPTIONS,
           () => captureBatch(env, buildId, { index, count }, sessionIds[index] ?? null),
         );
         sessionIds[index] = batch.sessionId;

@@ -17,10 +17,10 @@ configured (GitHub and Cloudflare Access are off), and a test must not add a sig
 ## Decision
 
 `pnpm e2e` (`scripts/e2e/run.mjs`) creates a stack named `collima-e2e-<8 hex>`: a D1 database, an R2
-bucket and a Worker. It builds the app and the Storybook, applies the migrations and deploys the built
-config with the names replaced (`scripts/e2e/config.mjs`). It writes a random signing key into that
-database's `settings` table, signs a `vrt_session` cookie with it (`scripts/e2e/session.mjs`), and
-then:
+bucket, a Worker and a Workflow named `collima-e2e-<8 hex>-capture`. It builds the app and the
+Storybook, applies the migrations and deploys the built config with the names replaced
+(`scripts/e2e/config.mjs`). It writes a random signing key into that database's `settings` table,
+signs a `vrt_session` cookie with it (`scripts/e2e/session.mjs`), and then:
 
 1. creates a project through `POST /api/projects`,
 2. uploads the Storybook with `cli/vrt.mjs` on `main`, then on another branch with the same content,
@@ -31,8 +31,10 @@ The teardown runs in a `finally`: it deletes the Worker, the database and the bu
 bucket page by page first). It deletes only names that match `collima-e2e-<8 hex>`. Teardown errors
 are printed with the names that remain.
 
-Locally it needs `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. In CI, `.github/workflows/e2e.yml`
-runs the same command on `workflow_dispatch` with those values from repository secrets.
+Locally, `pnpm e2e:local` uses the 1Password CLI to inject `CLOUDFLARE_API_TOKEN` and
+`CLOUDFLARE_ACCOUNT_ID` from the `op://` references in the ignored `.env.e2e` file. The committed
+`.env.e2e.example` contains no credentials. In CI, `.github/workflows/e2e.yml` runs `pnpm e2e` on
+`workflow_dispatch` with those values from repository secrets.
 
 ## Alternatives
 
@@ -52,6 +54,8 @@ includes 10 minutes a day, and the run captures two builds of a few stories. The
 Workers, D1 and R2 in the account, and the run writes to a database it created. Browser Rendering is
 used by the deployed Worker's binding and requires no separate API token permission.
 
+Local runs require the 1Password CLI and an `.env.e2e` file containing valid secret references.
+
 If the process is killed before the teardown runs, resources named `collima-e2e-*` can remain. They
 are safe to delete by hand, and their names show which run made them. Workflow instances of a deleted
 Worker are not removed by this script.
@@ -63,8 +67,8 @@ unit tests.
 ## Enforced by
 
 - `test/node/e2e.test.mjs` — the names, the config transform (no schedule, no sign-in, this run's
-  database and bucket), the cookie signature as the Worker checks it, the Cloudflare client's requests
-  and error text (no token), and the teardown order
+  database, bucket and Workflow), local 1Password invocation, the cookie signature as the Worker
+  checks it, the Cloudflare client's requests and error text (no token), and the teardown order
 - `test/e2e-session.test.ts` — the Worker accepts a cookie signed with its signing key and refuses another key
 - `.github/workflows/e2e.yml` — `pnpm lint:actions` (actionlint and zizmor) checks the workflow
 - `pnpm e2e` — the full run against Cloudflare; it needs credentials and is not run by `pnpm verify`

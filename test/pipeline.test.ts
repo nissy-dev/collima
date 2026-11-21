@@ -1,7 +1,7 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SnapshotStatus } from "../src/worker/env";
 import { utcDay } from "../src/worker/limits";
-import { settleBuild } from "../src/worker/pipeline";
+import { captureBatch, planSnapshots, settleBuild } from "../src/worker/pipeline";
 import { fake, installFakeCapture } from "./fake-capture";
 import {
   build,
@@ -40,7 +40,9 @@ beforeEach(async () => {
 });
 
 const versionedStorybook = (version: string, ids: string[]): Files =>
-  storybook(Object.fromEntries(ids.map((id) => [id, {}])), { "version.txt": version });
+  storybook(Object.fromEntries(ids.map((id) => [id, {}])), {
+    "version.txt": version,
+  });
 
 const render = (renders: Record<string, Uint8Array>) => {
   for (const [id, png] of Object.entries(renders)) fake.renders.set(id, png);
@@ -50,9 +52,21 @@ const byStory = (d: Json) =>
   Object.fromEntries(d.snapshots.map((s: Json) => [`${s.storyId}@${s.viewport}`, s]));
 
 const review = (buildId: string, body: unknown) =>
-  call(t, `/api/builds/${buildId}/review`, { method: "POST", cookie, body }).then((r) => r.json() as Json);
+  call(t, `/api/builds/${buildId}/review`, {
+    method: "POST",
+    cookie,
+    body,
+  }).then((r) => r.json() as Json);
 
 describe("first build on the default branch", () => {
+  it("restricts the browser session to the capture origin", async () => {
+    render({ "a--a": WHITE });
+    await build(t, token, versionedStorybook("1", ["a--a"]), {
+      branch: "main",
+    });
+    expect(fake.allowedHosts).toEqual(["vrt.test"]);
+  });
+
   it("has no baseline, so everything is new and accepted automatically", async () => {
     render({ "button--primary": WHITE, "button--ghost": RED });
     const id = await build(t, token, versionedStorybook("1", ["button--primary", "button--ghost"]), {
@@ -60,8 +74,17 @@ describe("first build on the default branch", () => {
     });
 
     const d = await detail(t, cookie, id);
-    expect(d.build).toMatchObject({ number: 1, status: "accepted", baselineBuildId: null });
-    expect(d.counts).toMatchObject({ total: 2, new: 2, accepted: 2, unreviewed: 0 });
+    expect(d.build).toMatchObject({
+      number: 1,
+      status: "accepted",
+      baselineBuildId: null,
+    });
+    expect(d.counts).toMatchObject({
+      total: 2,
+      new: 2,
+      accepted: 2,
+      unreviewed: 0,
+    });
     expect(d.snapshots.map((s: Json) => [s.status, s.review, s.reviewedBy])).toEqual([
       ["new", "accepted", "auto (default branch)"],
       ["new", "accepted", "auto (default branch)"],
@@ -71,7 +94,9 @@ describe("first build on the default branch", () => {
 
   it("records the browser time it used", async () => {
     render({ "a--a": WHITE });
-    const id = await build(t, token, versionedStorybook("1", ["a--a"]), { branch: "main" });
+    const id = await build(t, token, versionedStorybook("1", ["a--a"]), {
+      branch: "main",
+    });
     const usage = await t.env.DB.prepare("SELECT browser_ms FROM usage WHERE day = ?").bind(utcDay()).first();
     const row = await t.env.DB.prepare("SELECT browser_ms FROM builds WHERE id = ?").bind(id).first();
     expect(usage).not.toBeNull();
@@ -88,12 +113,19 @@ describe("comparison with the baseline", () => {
     const d = await detail(t, cookie, feature);
     expect(d.build).toMatchObject({ status: "passed", baselineBuildId: main });
     expect(d.baseline).toMatchObject({ id: main, number: 1, branch: "main" });
-    expect(d.counts).toMatchObject({ total: 2, unchanged: 2, changed: 0, new: 0 });
+    expect(d.counts).toMatchObject({
+      total: 2,
+      unchanged: 2,
+      changed: 0,
+      new: 0,
+    });
   });
 
   it("finds changed, new and removed stories and waits for a review", async () => {
     render({ "a--a": WHITE, "b--b": WHITE, "c--c": WHITE });
-    await build(t, token, versionedStorybook("1", ["a--a", "b--b", "c--c"]), { branch: "main" });
+    await build(t, token, versionedStorybook("1", ["a--a", "b--b", "c--c"]), {
+      branch: "main",
+    });
 
     render({ "a--a": RED, "d--d": WHITE });
     const id = await build(t, token, versionedStorybook("2", ["a--a", "b--b", "d--d"]), {
@@ -114,15 +146,25 @@ describe("comparison with the baseline", () => {
       unreviewed: 2,
     });
     const s = byStory(d);
-    expect(s["a--a@1280"]).toMatchObject({ status: "changed", diffPixels: 40 * 20, review: null });
-    expect(s["b--b@1280"]).toMatchObject({ status: "unchanged", diffPixels: 0, diff: null });
+    expect(s["a--a@1280"]).toMatchObject({
+      status: "changed",
+      diffPixels: 40 * 20,
+      review: null,
+    });
+    expect(s["b--b@1280"]).toMatchObject({
+      status: "unchanged",
+      diffPixels: 0,
+      diff: null,
+    });
     expect(s["c--c@1280"]).toMatchObject({ status: "removed", image: null });
     expect(s["d--d@1280"]).toMatchObject({ status: "new", baseline: null });
     expect(s["c--c@1280"].baseline).toBe(s["b--b@1280"].image);
 
     const changedShot = s["a--a@1280"];
     for (const kind of ["current", "baseline", "diff"]) {
-      const res = await call(t, `/img/${id}/${changedShot.id}/${kind}`, { cookie });
+      const res = await call(t, `/img/${id}/${changedShot.id}/${kind}`, {
+        cookie,
+      });
       expect(res.status).toBe(200);
       expect(res.headers.get("content-type")).toBe("image/png");
     }
@@ -134,11 +176,19 @@ describe("comparison with the baseline", () => {
 
   it("treats a change of size as a change", async () => {
     render({ "a--a": WHITE });
-    await build(t, token, versionedStorybook("1", ["a--a"]), { branch: "main" });
+    await build(t, token, versionedStorybook("1", ["a--a"]), {
+      branch: "main",
+    });
     render({ "a--a": solid(40, 30, [255, 255, 255]) });
-    const id = await build(t, token, versionedStorybook("2", ["a--a"]), { branch: "feature" });
+    const id = await build(t, token, versionedStorybook("2", ["a--a"]), {
+      branch: "feature",
+    });
     const d = await detail(t, cookie, id);
-    expect(d.snapshots[0]).toMatchObject({ status: "changed", diffPixels: 40 * 10, height: 30 });
+    expect(d.snapshots[0]).toMatchObject({
+      status: "changed",
+      diffPixels: 40 * 10,
+      height: 30,
+    });
   });
 
   it("captures every story at every viewport", async () => {
@@ -160,7 +210,9 @@ describe("review", () => {
 
   beforeEach(async () => {
     render({ "a--a": WHITE, "b--b": WHITE });
-    await build(t, token, versionedStorybook("1", ["a--a", "b--b"]), { branch: "main" });
+    await build(t, token, versionedStorybook("1", ["a--a", "b--b"]), {
+      branch: "main",
+    });
     render({ "a--a": RED, "c--c": WHITE });
     id = await build(t, token, versionedStorybook("2", ["a--a", "b--b", "c--c"]), { branch: "feature" });
     const s = byStory(await detail(t, cookie, id));
@@ -172,19 +224,26 @@ describe("review", () => {
     expect(await review(id, { snapshotIds: [changed], review: "accepted" })).toEqual({ status: "pending" });
     expect(await review(id, { snapshotIds: [added], review: "accepted" })).toEqual({ status: "accepted" });
     const s = byStory(await detail(t, cookie, id));
-    expect(s["a--a@1280"]).toMatchObject({ review: "accepted", reviewedBy: "reviewer" });
+    expect(s["a--a@1280"]).toMatchObject({
+      review: "accepted",
+      reviewedBy: "reviewer",
+    });
   });
 
   it("rejects the build as soon as one change is rejected, and can undo it", async () => {
     expect(await review(id, { snapshotIds: [changed], review: "rejected" })).toEqual({ status: "rejected" });
-    expect(await review(id, { snapshotIds: [changed], review: null })).toEqual({ status: "pending" });
+    expect(await review(id, { snapshotIds: [changed], review: null })).toEqual({
+      status: "pending",
+    });
     const s = byStory(await detail(t, cookie, id));
     expect(s["a--a@1280"]).toMatchObject({ review: null, reviewedBy: null });
   });
 
   it("applies a review without ids to everything still undecided", async () => {
     await review(id, { snapshotIds: [changed], review: "rejected" });
-    expect(await review(id, { review: "accepted" })).toEqual({ status: "rejected" });
+    expect(await review(id, { review: "accepted" })).toEqual({
+      status: "rejected",
+    });
     const s = byStory(await detail(t, cookie, id));
     expect(s["a--a@1280"].review).toBe("rejected");
     expect(s["c--c@1280"].review).toBe("accepted");
@@ -206,7 +265,9 @@ describe("review", () => {
   });
 
   it("refuses to review a build that is still running", async () => {
-    const running = await upload(t, token, versionedStorybook("3", ["a--a"]), { branch: "other" });
+    const running = await upload(t, token, versionedStorybook("3", ["a--a"]), {
+      branch: "other",
+    });
     const res = await call(t, `/api/builds/${running.id}/review`, {
       method: "POST",
       cookie,
@@ -221,32 +282,50 @@ describe("choice of baseline", () => {
 
   it("skips unaccepted builds, then baselines the next one on an accepted build", async () => {
     render({ "a--a": WHITE });
-    const main = await build(t, token, versionedStorybook("1", ["a--a"]), { branch: "main" });
+    const main = await build(t, token, versionedStorybook("1", ["a--a"]), {
+      branch: "main",
+    });
     render({ "a--a": RED });
-    const pending = await build(t, token, versionedStorybook("2", ["a--a"]), { branch: "feature" });
+    const pending = await build(t, token, versionedStorybook("2", ["a--a"]), {
+      branch: "feature",
+    });
     expect((await detail(t, cookie, pending)).build.status).toBe("pending");
 
-    const next = await build(t, token, versionedStorybook("3", ["a--a"]), { branch: "feature" });
+    const next = await build(t, token, versionedStorybook("3", ["a--a"]), {
+      branch: "feature",
+    });
     expect(await baselineOf(next)).toBe(main);
 
     await review(next, { review: "accepted" });
-    const later = await build(t, token, versionedStorybook("4", ["a--a"]), { branch: "feature" });
+    const later = await build(t, token, versionedStorybook("4", ["a--a"]), {
+      branch: "feature",
+    });
     expect(await baselineOf(later)).toBe(next);
     expect((await detail(t, cookie, later)).build.status).toBe("passed");
   });
 
   it("never uses another feature branch", async () => {
     render({ "a--a": WHITE });
-    const main = await build(t, token, versionedStorybook("1", ["a--a"]), { branch: "main" });
-    await build(t, token, versionedStorybook("2", ["a--a"]), { branch: "feature" });
-    const other = await build(t, token, versionedStorybook("3", ["a--a"]), { branch: "other" });
+    const main = await build(t, token, versionedStorybook("1", ["a--a"]), {
+      branch: "main",
+    });
+    await build(t, token, versionedStorybook("2", ["a--a"]), {
+      branch: "feature",
+    });
+    const other = await build(t, token, versionedStorybook("3", ["a--a"]), {
+      branch: "other",
+    });
     expect(await baselineOf(other)).toBe(main);
   });
 
   it("uses the base branch given by the pull request", async () => {
     render({ "a--a": WHITE });
-    await build(t, token, versionedStorybook("1", ["a--a"]), { branch: "main" });
-    const feature = await build(t, token, versionedStorybook("2", ["a--a"]), { branch: "feature" });
+    await build(t, token, versionedStorybook("1", ["a--a"]), {
+      branch: "main",
+    });
+    const feature = await build(t, token, versionedStorybook("2", ["a--a"]), {
+      branch: "feature",
+    });
     const stacked = await build(t, token, versionedStorybook("3", ["a--a"]), {
       branch: "stacked",
       baseBranch: "feature",
@@ -294,7 +373,9 @@ describe("what gets captured", () => {
     const ids = Array.from({ length: 100 }, (_, i) => `story--n${i}`);
     render(Object.fromEntries(ids.map((id) => [id, WHITE])));
     t.env.CAPTURE_BROWSERS = "2";
-    const { id } = await upload(t, token, versionedStorybook("1", ids), { branch: "main" });
+    const { id } = await upload(t, token, versionedStorybook("1", ids), {
+      branch: "main",
+    });
     const steps = await runWorkflow(t, id);
 
     expect(steps).toContain("capture 1/2 #0");
@@ -307,32 +388,90 @@ describe("what gets captured", () => {
   it("retries a story that timed out once", async () => {
     render({ "a--a": WHITE });
     fake.failOnce.add("a--a");
-    const id = await build(t, token, versionedStorybook("1", ["a--a"]), { branch: "main" });
+    const id = await build(t, token, versionedStorybook("1", ["a--a"]), {
+      branch: "main",
+    });
     expect(fake.calls).toEqual(["a--a@1280", "a--a@1280"]);
     expect((await detail(t, cookie, id)).build.status).toBe("accepted");
   });
 });
 
 describe("failures", () => {
+  it("settles and closes sibling page lanes before closing a failed browser", async () => {
+    t.env.CAPTURE_PAGES = "2";
+    let release: (() => void) | undefined;
+    let released = false;
+    fake.renders.set("a--a", new Error("Target closed"));
+    fake.renders.set(
+      "b--b",
+      () =>
+        new Promise((resolve) => {
+          release = () => {
+            released = true;
+            resolve(WHITE);
+          };
+        }),
+    );
+    const { id } = await upload(t, token, versionedStorybook("1", ["a--a", "b--b"]), {
+      branch: "main",
+    });
+    await planSnapshots(t.env, id);
+
+    const capture = captureBatch(t.env, id, { index: 0, count: 1 }, null);
+    await vi.waitFor(() => expect(fake.calls).toHaveLength(2));
+    await Promise.resolve();
+    const browserClosedBeforeSibling = fake.closedBrowsers > 0 && !released;
+    release?.();
+
+    await expect(capture).rejects.toThrow("a--a@1280: Target closed");
+    expect(browserClosedBeforeSibling).toBe(false);
+    expect(fake.closedPages).toBe(2);
+    expect(fake.closedBrowsers).toBe(1);
+  });
+
+  it("identifies the story when browser infrastructure fails", async () => {
+    fake.renders.set("a--a", new Error("Target closed"));
+    fake.closeReason = "ChromiumCrashed";
+    const { id } = await upload(t, token, versionedStorybook("1", ["a--a"]), {
+      branch: "main",
+    });
+    await planSnapshots(t.env, id);
+
+    await expect(captureBatch(t.env, id, { index: 0, count: 1 }, null)).rejects.toThrow(
+      "a--a@1280: Target closed (Browser Run: ChromiumCrashed)",
+    );
+  });
+
   it("fails the build when a story does not render", async () => {
     render({ "a--a": WHITE });
     fake.renders.set("b--b", { error: "ReferenceError: boom is not defined" });
     const id = await build(t, token, versionedStorybook("1", ["a--a", "b--b"]), { branch: "main" });
 
     const d = await detail(t, cookie, id);
-    expect(d.build).toMatchObject({ status: "failed", error: "1 story failed to render" });
+    expect(d.build).toMatchObject({
+      status: "failed",
+      error: "1 story failed to render",
+    });
     expect(byStory(d)["b--b@1280"]).toMatchObject({
       status: "error",
       error: "ReferenceError: boom is not defined",
     });
 
     const ci = (await (await call(t, `/api/ci/builds/${id}`, { token })).json()) as Json;
-    expect(ci).toMatchObject({ status: "failed", counts: { error: 1, total: 2 } });
+    expect(ci).toMatchObject({
+      status: "failed",
+      counts: { error: 1, total: 2 },
+    });
   });
 
   it("gives up on a story that keeps timing out after one retry", async () => {
-    fake.renders.set("a--a", { error: "Timed out waiting for the story to render", retryable: true });
-    const id = await build(t, token, versionedStorybook("1", ["a--a"]), { branch: "main" });
+    fake.renders.set("a--a", {
+      error: "Timed out waiting for the story to render",
+      retryable: true,
+    });
+    const id = await build(t, token, versionedStorybook("1", ["a--a"]), {
+      branch: "main",
+    });
     expect(fake.calls).toHaveLength(2);
     expect((await detail(t, cookie, id)).build.status).toBe("failed");
   });
@@ -366,7 +505,9 @@ describe("spending limits", () => {
     t.env.BROWSER_MINUTES_PER_DAY = "1";
     await t.env.DB.prepare("INSERT INTO usage (day, browser_ms) VALUES (?, ?)").bind(utcDay(), 60_000).run();
     render({ "a--a": WHITE });
-    const id = await build(t, token, versionedStorybook("1", ["a--a"]), { branch: "main" });
+    const id = await build(t, token, versionedStorybook("1", ["a--a"]), {
+      branch: "main",
+    });
 
     const d = await detail(t, cookie, id);
     expect(d.build.status).toBe("failed");
@@ -376,13 +517,20 @@ describe("spending limits", () => {
 
   it("stops an older build of the same branch when a newer one arrives", async () => {
     render({ "a--a": WHITE });
-    const old = await upload(t, token, versionedStorybook("1", ["a--a"]), { branch: "feature" });
+    const old = await upload(t, token, versionedStorybook("1", ["a--a"]), {
+      branch: "feature",
+    });
     const unrelated = await upload(t, token, versionedStorybook("2", ["a--a"]), { branch: "other" });
-    const latest = await upload(t, token, versionedStorybook("3", ["a--a"]), { branch: "feature" });
+    const latest = await upload(t, token, versionedStorybook("3", ["a--a"]), {
+      branch: "feature",
+    });
 
     expect(t.terminatedWorkflows).toEqual([old.id]);
     const status = async (id: string) => (await detail(t, cookie, id)).build;
-    expect(await status(old.id)).toMatchObject({ status: "failed", error: "Superseded by build #3" });
+    expect(await status(old.id)).toMatchObject({
+      status: "failed",
+      error: "Superseded by build #3",
+    });
     expect((await status(unrelated.id)).status).toBe("capturing");
     expect((await status(latest.id)).status).toBe("capturing");
 
@@ -398,7 +546,9 @@ describe("spending limits", () => {
 describe("settleBuild", () => {
   type Row = [SnapshotStatus, "accepted" | "rejected" | null];
   const settle = async (rows: Row[]) => {
-    const { id } = await upload(t, token, versionedStorybook("1", ["a--a"]), { branch: "feature" });
+    const { id } = await upload(t, token, versionedStorybook("1", ["a--a"]), {
+      branch: "feature",
+    });
     await t.env.DB.batch([
       t.env.DB.prepare("UPDATE builds SET status = 'pending' WHERE id = ?").bind(id),
       ...rows.map(([status, verdict], i) =>
@@ -468,7 +618,9 @@ describe("settleBuild", () => {
   });
 
   it("says how many stories failed to render", async () => {
-    expect(await settle([["error", null]])).toMatchObject({ error: "1 story failed to render" });
+    expect(await settle([["error", null]])).toMatchObject({
+      error: "1 story failed to render",
+    });
     expect(
       await settle([
         ["error", null],
@@ -480,7 +632,9 @@ describe("settleBuild", () => {
   });
 
   it("leaves a build that is no longer in the expected status alone", async () => {
-    const { id } = await upload(t, token, versionedStorybook("1", ["a--a"]), { branch: "feature" });
+    const { id } = await upload(t, token, versionedStorybook("1", ["a--a"]), {
+      branch: "feature",
+    });
     await t.env.DB.prepare("UPDATE builds SET status = 'failed', error = 'Superseded' WHERE id = ?")
       .bind(id)
       .run();

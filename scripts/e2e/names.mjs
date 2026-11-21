@@ -11,7 +11,14 @@ export function newRunId() {
 export function e2eNames(id) {
   if (!RUN_ID_RE.test(id)) throw new Error(`Invalid run id: ${id}`);
   const name = `${PREFIX}${id}`;
-  return { id, worker: name, database: name, bucket: name, project: `e2e-${id}` };
+  return {
+    id,
+    worker: name,
+    database: name,
+    bucket: name,
+    project: `e2e-${id}`,
+    workflow: `${name}-capture`,
+  };
 }
 
 /** The only resources the teardown may delete: names this script created in this run. */

@@ -25,30 +25,40 @@ export async function acquireBrowser(
   env: Env,
   sessionId: string | null,
   maxConcurrent: number,
+  allowedHost: string,
 ): Promise<Browser> {
   if (sessionId) {
     const existing = await connectIfSessionAlive(env, sessionId);
     if (existing) return existing;
   }
-  // Each browser above the plan allowance is billed, so wait for a free one.
-  let open = 0;
-  try {
-    open = (await puppeteer.sessions(env.BROWSER)).length;
-  } catch {
-    // sessions() is unavailable in local development.
-  }
-  if (open >= maxConcurrent) {
-    throw new Error(`${open} browsers are already open (limit ${maxConcurrent}); waiting for one to finish`);
-  }
-  // Launch fails transiently on the new-browser rate limit.
   for (let attempt = 0; ; attempt++) {
     try {
+      await waitForBrowserSlot(env, maxConcurrent);
       // Stays open across the next workflow step, then closes and stops billing.
-      return await puppeteer.launch(env.BROWSER, { keep_alive: 60_000 });
+      return await puppeteer.launch(env.BROWSER, {
+        keep_alive: 60_000,
+        guardrails: { allowedDomains: [allowedHost] },
+      });
     } catch (err) {
       if (attempt >= 3) throw err;
       await sleep(1000 * 2 ** attempt);
     }
+  }
+}
+
+async function waitForBrowserSlot(env: Env, maxConcurrent: number): Promise<void> {
+  let current: Awaited<ReturnType<typeof puppeteer.limits>> | null = null;
+  try {
+    current = await puppeteer.limits(env.BROWSER);
+  } catch {
+    return;
+  }
+  const open = current.activeSessions.length;
+  if (open >= maxConcurrent) {
+    throw new Error(`${open} browsers are already open (limit ${maxConcurrent}); waiting for one to finish`);
+  }
+  if (current.allowedBrowserAcquisitions < 1) {
+    await sleep(current.timeUntilNextAllowedBrowserAcquisition);
   }
 }
 
@@ -62,27 +72,53 @@ export async function closeBrowser(env: Env, sessionId: string | null): Promise<
   }
 }
 
+export async function browserCloseReason(env: Env, sessionId: string): Promise<string | null> {
+  try {
+    const session = (await puppeteer.history(env.BROWSER)).find((item) => item.sessionId === sessionId);
+    return session?.closeReasonText ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function openCapturePage(
   browser: Browser,
   viewport: number,
   headers?: Record<string, string>,
 ): Promise<Page> {
-  const page = await browser.newPage();
-  const cdp = await page.createCDPSession();
-  // A background page gets no frames, and its screenshots stall.
-  await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
-  // Resizing later races the compositor and can screenshot the old surface.
-  await page.setViewport({ width: viewport, height: VIEWPORT_HEIGHT, deviceScaleFactor: 1 });
-  // The compositor adopts the viewport only after a screenshot.
-  await page.screenshot({ type: "png", clip: { x: 0, y: 0, width: viewport, height: 1 } });
-  // Otherwise these follow the host machine.
-  await page.emulateMediaFeatures([
-    { name: "prefers-reduced-motion", value: "reduce" },
-    { name: "prefers-color-scheme", value: "light" },
-  ]);
-  if (headers) await page.setExtraHTTPHeaders(headers);
-  await page.evaluateOnNewDocument(INSTALL_RENDER_WATCHER);
-  return page;
+  const context = await browser.createBrowserContext();
+  try {
+    const page = await context.newPage();
+    const cdp = await page.createCDPSession();
+    // A background page gets no frames, and its screenshots stall.
+    await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+    // Resizing later races the compositor and can screenshot the old surface.
+    await page.setViewport({
+      width: viewport,
+      height: VIEWPORT_HEIGHT,
+      deviceScaleFactor: 1,
+    });
+    // The compositor adopts the viewport only after a screenshot.
+    await page.screenshot({
+      type: "png",
+      clip: { x: 0, y: 0, width: viewport, height: 1 },
+    });
+    // Otherwise these follow the host machine.
+    await page.emulateMediaFeatures([
+      { name: "prefers-reduced-motion", value: "reduce" },
+      { name: "prefers-color-scheme", value: "light" },
+    ]);
+    if (headers) await page.setExtraHTTPHeaders(headers);
+    await page.evaluateOnNewDocument(INSTALL_RENDER_WATCHER);
+    return page;
+  } catch (err) {
+    await context.close().catch(() => {});
+    throw err;
+  }
+}
+
+export async function closeCapturePage(page: Page): Promise<void> {
+  await page.browserContext().close();
 }
 
 export type CaptureResult =
@@ -110,7 +146,11 @@ async function waitForRender(page: Page): Promise<CaptureResult | null> {
     return { ok: false, error: state.slice("error:".length), retryable: false };
   }
   if (!state && !((await page.evaluate(LOOKS_RENDERED)) as boolean)) {
-    return { ok: false, error: "Timed out waiting for the story to render", retryable: true };
+    return {
+      ok: false,
+      error: "Timed out waiting for the story to render",
+      retryable: true,
+    };
   }
   return null;
 }
@@ -120,7 +160,13 @@ async function stableScreenshot(
   clip: { x: number; y: number; width: number; height: number },
 ): Promise<CaptureResult> {
   const shoot = async () =>
-    new Uint8Array((await page.screenshot({ type: "png", clip, captureBeyondViewport: true })) as Uint8Array);
+    new Uint8Array(
+      (await page.screenshot({
+        type: "png",
+        clip,
+        captureBeyondViewport: true,
+      })) as Uint8Array,
+    );
   let png = await shoot();
   for (let attempt = 0; attempt < STABLE_ATTEMPTS; attempt++) {
     const next = await shoot();
@@ -128,7 +174,11 @@ async function stableScreenshot(
     png = next;
     await sleep(50 * (attempt + 1));
   }
-  return { ok: false, error: "The story never stopped changing between screenshots", retryable: false };
+  return {
+    ok: false,
+    error: "The story never stopped changing between screenshots",
+    retryable: false,
+  };
 }
 
 /** Story failures return `{ ok: false }`; other failures throw. */
@@ -157,4 +207,11 @@ export async function captureStory(page: Page, opts: { url: string }): Promise<C
 }
 
 /** Tests replace this object, so the pipeline must go through it. */
-export const browserDriver = { acquireBrowser, closeBrowser, openCapturePage, captureStory };
+export const browserDriver = {
+  acquireBrowser,
+  closeBrowser,
+  browserCloseReason,
+  openCapturePage,
+  closeCapturePage,
+  captureStory,
+};

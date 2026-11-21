@@ -21,7 +21,8 @@
     "build-storybook": "storybook build",
     "vrt": "storybook build && node cli/vrt.mjs upload storybook-static",
     "demo:deploy": "node scripts/demo/deploy.mjs",
-    "e2e": "node scripts/e2e/run.mjs"
+    "e2e": "node scripts/e2e/run.mjs",
+    "e2e:local": "op run --env-file=.env.e2e -- pnpm e2e"
   },
   "cloudflare": {
     "bindings": {
