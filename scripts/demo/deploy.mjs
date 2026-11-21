@@ -126,11 +126,27 @@ export async function deployDemo(env = process.env) {
   await cf.query(databaseId, seed.sql, seed.params);
   const deployOutput = await run("pnpm", ["exec", "wrangler", "deploy", "--config", DEMO_CONFIG]);
   const url = deployedUrl(deployOutput);
-  await run(
-    "node",
-    ["cli/vrt.mjs", "upload", "storybook-static", "--branch", "main", "--exit-zero-on-changes"],
-    { env: { VRT_URL: url, VRT_TOKEN: token } },
-  );
+  const upload = (branch, extraEnv = {}) =>
+    run(
+      "node",
+      [
+        "cli/vrt.mjs",
+        "upload",
+        "storybook-static",
+        "--branch",
+        branch,
+        "--viewports",
+        "375,1280",
+        "--exit-zero-on-changes",
+      ],
+      { env: { VRT_URL: url, VRT_TOKEN: token, ...extraEnv } },
+    );
+  await upload("main");
+  await run("pnpm", ["build-storybook"], { env: { VITE_DEMO_DIFF: "true" } });
+  await upload("demo-diff", {
+    ACTIONS_ID_TOKEN_REQUEST_URL: "",
+    ACTIONS_ID_TOKEN_REQUEST_TOKEN: "",
+  });
   console.log(`Demo deployed to ${url}`);
   return url;
 }

@@ -10,6 +10,7 @@ import {
 
 const ROOT = new URL("../../", import.meta.url);
 const workflow = (name) => readFileSync(new URL(`.github/workflows/${name}.yml`, ROOT), "utf8");
+const demoDeploy = readFileSync(new URL("scripts/demo/deploy.mjs", ROOT), "utf8");
 
 const BUILT = {
   name: "collima",
@@ -40,9 +41,19 @@ const BUILT = {
 describe("demo deployment", () => {
   it("serializes main visual uploads with demo deployments", () => {
     expect(workflow("demo")).toContain("group: collima-demo-main-writer");
+    expect(workflow("demo")).toMatch(/id-token: write/);
     expect(workflow("ci")).toMatch(
       /vrt:\n(?:.*\n)*?\s+concurrency:\n\s+group: \$\{\{ github\.ref == 'refs\/heads\/main' && 'collima-demo-main-writer' \|\| github\.ref \}\}\n\s+cancel-in-progress: false/,
     );
+  });
+
+  it("uploads both viewports and a pending visual-difference example", () => {
+    expect(demoDeploy).toContain('"375,1280"');
+    expect(demoDeploy).toContain('await upload("main")');
+    expect(demoDeploy).toContain('VITE_DEMO_DIFF: "true"');
+    expect(demoDeploy).toContain('await upload("demo-diff", {');
+    expect(demoDeploy).toContain('ACTIONS_ID_TOKEN_REQUEST_URL: ""');
+    expect(demoDeploy).toContain('ACTIONS_ID_TOKEN_REQUEST_TOKEN: ""');
   });
 
   it("uses persistent fixed-name resources and enables one public project", () => {

@@ -10,8 +10,10 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+const diffLabel = import.meta.env.VITE_DEMO_DIFF === "true" ? "Create a project" : "Create project";
+
 export const Default: Story = {};
-export const Primary: Story = { args: { variant: "primary", children: "Create project" } };
+export const Primary: Story = { args: { variant: "primary", children: diffLabel } };
 export const Quiet: Story = { args: { variant: "quiet", children: "Sign out" } };
 export const Disabled: Story = { args: { disabled: true, children: "Next" } };
 export const Accept: Story = { args: { variant: "accept", children: "Accept" } };
