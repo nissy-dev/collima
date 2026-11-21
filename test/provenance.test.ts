@@ -94,6 +94,22 @@ describe("GitHub Actions CI provenance", () => {
     );
   });
 
+  it("authenticates the pull request lookup with the GitHub token", async () => {
+    githubJwks({
+      head: { ref: declaration.branch, sha: declaration.commit, repo: { full_name: project.repo } },
+      base: { ref: declaration.baseBranch },
+    });
+    const audience = await ciProvenanceAudience(ORIGIN, declaration);
+    const jwt = await token(audience, "acme/app", "refs/pull/12/merge", "f".repeat(40), "pull_request");
+    await verifyCiProvenance({ GITHUB_TOKEN: "ghp_test" } as Env, jwt, project, audience, declaration);
+    expect(fetch).toHaveBeenCalledWith(
+      "https://api.github.com/repos/acme/app/pulls/12",
+      expect.objectContaining({
+        headers: expect.objectContaining({ authorization: "Bearer ghp_test" }),
+      }),
+    );
+  });
+
   it("binds pull request uploads to the GitHub pull ref and head commit", async () => {
     githubJwks({
       head: {

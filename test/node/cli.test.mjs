@@ -17,10 +17,17 @@ let cookie;
 let dir;
 let oidcAudiences;
 
+const OIDC_REQUEST_TOKEN = "request-token";
+
 beforeAll(async () => {
   t = await createTestEnv();
   server = createServer(async (req, res) => {
     if (req.url.startsWith("/oidc?")) {
+      if (req.headers.authorization !== `Bearer ${OIDC_REQUEST_TOKEN}`) {
+        res.writeHead(401);
+        res.end();
+        return;
+      }
       oidcAudiences.push(new URL(req.url, url).searchParams.get("audience"));
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ value: "not-a-jwt" }));
@@ -140,7 +147,7 @@ describe("vrt upload", () => {
     ];
     const env = {
       ACTIONS_ID_TOKEN_REQUEST_URL: `${url}/oidc?api-version=2.0`,
-      ACTIONS_ID_TOKEN_REQUEST_TOKEN: "request-token",
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: OIDC_REQUEST_TOKEN,
     };
     const first = await vrt(args, env);
     const second = await vrt([...args.slice(0, -1), ...args.slice(-1)], {

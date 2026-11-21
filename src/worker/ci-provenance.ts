@@ -46,7 +46,7 @@ async function verifyPullRequest(
   if (!declaration.pr) return false;
   const response = await fetch(`https://api.github.com/repos/${repo}/pulls/${declaration.pr}`, {
     headers: {
-      ...(env.GITHUB_TOKEN ? { authorization: `******` } : {}),
+      ...(env.GITHUB_TOKEN ? { authorization: `Bearer ${env.GITHUB_TOKEN}` } : {}),
       accept: "application/vnd.github+json",
       "x-github-api-version": "2022-11-28",
       "user-agent": "collima",

@@ -202,7 +202,7 @@ async function githubCiProvenance(origin, meta, files) {
   if (!requestUrl || !requestToken) return undefined;
   const url = new URL(requestUrl);
   url.searchParams.set("audience", provenanceAudience(origin, meta, files));
-  const response = await fetch(url, { headers: { authorization: `******` } });
+  const response = await fetch(url, { headers: { authorization: `Bearer ${requestToken}` } });
   if (!response.ok) throw new Error(`GitHub OIDC token request failed (HTTP ${response.status})`);
   const body = await response.json();
   if (typeof body.value !== "string" || !body.value) throw new Error("GitHub OIDC response was invalid");
