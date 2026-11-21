@@ -9,8 +9,7 @@ import {
 } from "../../scripts/demo/deploy.mjs";
 
 const ROOT = new URL("../../", import.meta.url);
-const workflow = (name) =>
-  readFileSync(new URL(`.github/workflows/${name}.yml`, ROOT), "utf8");
+const workflow = (name) => readFileSync(new URL(`.github/workflows/${name}.yml`, ROOT), "utf8");
 
 const BUILT = {
   name: "collima",
@@ -79,14 +78,7 @@ describe("demo deployment", () => {
   it("seeds the project idempotently with bound values", () => {
     expect(demoProjectSeed("token-hash", 123)).toEqual({
       sql: expect.stringContaining("ON CONFLICT(id) DO UPDATE"),
-      params: [
-        "collima",
-        "collima",
-        "nissy-dev/collima",
-        "main",
-        "token-hash",
-        123,
-      ],
+      params: ["collima", "collima", "nissy-dev/collima", "main", "token-hash", 123],
     });
   });
 
