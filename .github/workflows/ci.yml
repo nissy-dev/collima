@@ -38,6 +38,9 @@ jobs:
   vrt:
     name: Visual tests of the review UI
     runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'collima-demo-main-writer' || github.ref }}
+      cancel-in-progress: false
     permissions:
       contents: read
     steps:

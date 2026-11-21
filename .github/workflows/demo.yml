@@ -7,7 +7,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}
+  group: collima-demo-main-writer
   cancel-in-progress: false
 
 jobs:

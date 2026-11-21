@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   DEMO_NAMES,
@@ -6,6 +7,10 @@ import {
   ensureDemoResources,
   validDemoToken,
 } from "../../scripts/demo/deploy.mjs";
+
+const ROOT = new URL("../../", import.meta.url);
+const workflow = (name) =>
+  readFileSync(new URL(`.github/workflows/${name}.yml`, ROOT), "utf8");
 
 const BUILT = {
   name: "collima",
@@ -34,6 +39,13 @@ const BUILT = {
 };
 
 describe("demo deployment", () => {
+  it("serializes main visual uploads with demo deployments", () => {
+    expect(workflow("demo")).toContain("group: collima-demo-main-writer");
+    expect(workflow("ci")).toMatch(
+      /vrt:\n(?:.*\n)*?\s+concurrency:\n\s+group: \$\{\{ github\.ref == 'refs\/heads\/main' && 'collima-demo-main-writer' \|\| github\.ref \}\}\n\s+cancel-in-progress: false/,
+    );
+  });
+
   it("uses persistent fixed-name resources and enables one public project", () => {
     const config = demoConfig(BUILT, "db-uuid");
     expect(DEMO_NAMES).toEqual({
@@ -67,7 +79,14 @@ describe("demo deployment", () => {
   it("seeds the project idempotently with bound values", () => {
     expect(demoProjectSeed("token-hash", 123)).toEqual({
       sql: expect.stringContaining("ON CONFLICT(id) DO UPDATE"),
-      params: ["collima", "collima", "nissy-dev/collima", "main", "token-hash", 123],
+      params: [
+        "collima",
+        "collima",
+        "nissy-dev/collima",
+        "main",
+        "token-hash",
+        123,
+      ],
     });
   });
 

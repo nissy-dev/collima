@@ -2,13 +2,7 @@ import { NonRetryableError } from "cloudflare:workflows";
 import type { Page } from "@cloudflare/puppeteer";
 import { browserDriver, type CaptureResult } from "./capture";
 import { diffPng } from "./diff";
-import type {
-  BuildRow,
-  BuildStatus,
-  Env,
-  ProjectRow,
-  SnapshotRow,
-} from "./env";
+import type { BuildRow, BuildStatus, Env, ProjectRow, SnapshotRow } from "./env";
 import { type Counts, reportToGitHub } from "./github";
 import { browserMsToday, DAY_MS, limits, recordBrowserTime } from "./limits";
 import { getManifest, type ImageKind, keys, storybookToken } from "./storage";
@@ -21,9 +15,7 @@ const REMOVED_COPY_BATCH = 100;
 export const SKIP_TAG = "vrt-skip";
 
 export async function getBuild(env: Env, buildId: string): Promise<BuildRow> {
-  const build = await env.DB.prepare("SELECT * FROM builds WHERE id = ?")
-    .bind(buildId)
-    .first<BuildRow>();
+  const build = await env.DB.prepare("SELECT * FROM builds WHERE id = ?").bind(buildId).first<BuildRow>();
   if (!build) throw new Error(`Build ${buildId} not found`);
   return build;
 }
@@ -44,15 +36,11 @@ interface IndexEntry {
   tags?: string[];
 }
 
-export async function planSnapshots(
-  env: Env,
-  buildId: string,
-): Promise<number> {
+export async function planSnapshots(env: Env, buildId: string): Promise<number> {
   const build = await getBuild(env, buildId);
   const manifest = await getManifest(env, buildId);
   const indexHash = manifest?.["index.json"];
-  if (!indexHash)
-    throw new Error("index.json is missing from the uploaded Storybook");
+  if (!indexHash) throw new Error("index.json is missing from the uploaded Storybook");
   const indexObj = await env.BUCKET.get(keys.file(build.project_id, indexHash));
   if (!indexObj) throw new Error("index.json was not uploaded");
   const index = (await indexObj.json()) as {
@@ -62,8 +50,7 @@ export async function planSnapshots(
   const stories = Object.values(index.entries ?? index.stories ?? {}).filter(
     (e) => (e.type ?? "story") === "story" && !e.tags?.includes(SKIP_TAG),
   );
-  if (stories.length === 0)
-    throw new NonRetryableError("The Storybook contains no stories to capture");
+  if (stories.length === 0) throw new NonRetryableError("The Storybook contains no stories to capture");
 
   const viewports = JSON.parse(build.viewports) as number[];
   const { maxSnapshotsPerBuild } = limits(env);
@@ -112,10 +99,7 @@ async function reuseIdenticalBuild(env: Env, build: BuildRow): Promise<void> {
          AND p.build_id = ? AND p.story_id = snapshots.story_id AND p.viewport = snapshots.viewport
          AND p.image_hash IS NOT NULL AND p.status != 'removed'`,
     ).bind(build.id, twin.id),
-    env.DB.prepare("UPDATE builds SET reused_from = ? WHERE id = ?").bind(
-      twin.id,
-      build.id,
-    ),
+    env.DB.prepare("UPDATE builds SET reused_from = ? WHERE id = ?").bind(twin.id, build.id),
   ]);
 }
 
@@ -136,19 +120,13 @@ async function storeCapture(
   result: Awaited<ReturnType<typeof browserDriver.captureStory>>,
 ): Promise<void> {
   if (!result.ok) {
-    await env.DB.prepare(
-      "UPDATE snapshots SET status = 'error', error = ? WHERE id = ?",
-    )
+    await env.DB.prepare("UPDATE snapshots SET status = 'error', error = ? WHERE id = ?")
       .bind(result.error.slice(0, 1000), snapshotId)
       .run();
     return;
   }
   const hash = await sha256Hex(result.png);
-  await env.BUCKET.put(
-    keys.snapshotImage(buildId, snapshotId, "current"),
-    result.png,
-    PNG,
-  );
+  await env.BUCKET.put(keys.snapshotImage(buildId, snapshotId, "current"), result.png, PNG);
   const { width, height } = pngSize(result.png);
   await env.DB.prepare(
     "UPDATE snapshots SET status = 'captured', image_hash = ?, width = ?, height = ? WHERE id = ?",
@@ -176,9 +154,7 @@ async function copyImage(
     .bind(sourceId)
     .first<ImageSource>();
   if (!source) return null;
-  const obj = await env.BUCKET.get(
-    keys.snapshotImage(source.build_id, sourceId, "current"),
-  );
+  const obj = await env.BUCKET.get(keys.snapshotImage(source.build_id, sourceId, "current"));
   if (!obj) return null;
   await env.BUCKET.put(
     keys.snapshotImage(dest.buildId, dest.snapshotId, dest.kind),
@@ -189,31 +165,18 @@ async function copyImage(
 }
 
 const clearCopy = (env: Env, snapshotId: number) =>
-  env.DB.prepare("UPDATE snapshots SET copy_from = NULL WHERE id = ?")
-    .bind(snapshotId)
-    .run();
+  env.DB.prepare("UPDATE snapshots SET copy_from = NULL WHERE id = ?").bind(snapshotId).run();
 
 /** Copies the screenshots of a reused build. Returns the rows that still need a browser. */
-async function copyReused(
-  env: Env,
-  rows: SnapshotRow[],
-): Promise<SnapshotRow[]> {
+async function copyReused(env: Env, rows: SnapshotRow[]): Promise<SnapshotRow[]> {
   const toCapture: SnapshotRow[] = [];
   for (const row of rows) {
-    if (
-      row.copy_from === null ||
-      !(await copyReusedRow(env, row, row.copy_from))
-    )
-      toCapture.push(row);
+    if (row.copy_from === null || !(await copyReusedRow(env, row, row.copy_from))) toCapture.push(row);
   }
   return toCapture;
 }
 
-async function copyReusedRow(
-  env: Env,
-  row: SnapshotRow,
-  sourceId: number,
-): Promise<boolean> {
+async function copyReusedRow(env: Env, row: SnapshotRow, sourceId: number): Promise<boolean> {
   const source = await copyImage(
     env,
     { buildId: row.build_id, snapshotId: row.id, kind: "current" },
@@ -239,8 +202,7 @@ export async function captureBatch(
 ): Promise<{ remaining: number; sessionId: string | null }> {
   const build = await getBuild(env, buildId);
   // No longer capturing, so do not spend. See spec/build-lifecycle.ts.
-  if (build.status !== "capturing")
-    throw new NonRetryableError(build.error ?? "The build was cancelled");
+  if (build.status !== "capturing") throw new NonRetryableError(build.error ?? "The build was cancelled");
   const { results: rows } = await env.DB.prepare(
     `SELECT * FROM snapshots WHERE build_id = ? AND status = 'queued' AND id % ? = ?
      ORDER BY viewport, id LIMIT ?`,
@@ -251,9 +213,7 @@ export async function captureBatch(
 
   const toCapture = await copyReused(env, rows);
   const nextSessionId =
-    toCapture.length > 0
-      ? await captureInBrowser(env, build, toCapture, sessionId)
-      : sessionId;
+    toCapture.length > 0 ? await captureInBrowser(env, build, toCapture, sessionId) : sessionId;
   const left = await env.DB.prepare(
     "SELECT COUNT(*) AS n FROM snapshots WHERE build_id = ? AND status = 'queued' AND id % ? = ?",
   )
@@ -284,8 +244,7 @@ async function captureInBrowser(
         "00:00 UTC; raise BROWSER_MINUTES_PER_DAY to allow more.",
     );
   }
-  if (!build.origin)
-    throw new NonRetryableError("The build has no capture origin");
+  if (!build.origin) throw new NonRetryableError("The build has no capture origin");
   const startedAt = Date.now();
   const token = await storybookToken(env, build.id, "capture");
   const job = {
@@ -294,12 +253,7 @@ async function captureInBrowser(
   };
   const allowedHost = new URL(build.origin).hostname;
 
-  const browser = await browserDriver.acquireBrowser(
-    env,
-    sessionId,
-    maxConcurrentBrowsers,
-    allowedHost,
-  );
+  const browser = await browserDriver.acquireBrowser(env, sessionId, maxConcurrentBrowsers, allowedHost);
   const nextSessionId = browser.sessionId();
   try {
     const queue = [...rows];
@@ -311,10 +265,7 @@ async function captureInBrowser(
     const failure = lanes.find((lane) => lane.status === "rejected");
     if (failure?.status === "rejected") throw failure.reason;
   } catch (err) {
-    const closeReason = await browserDriver.browserCloseReason(
-      env,
-      nextSessionId,
-    );
+    const closeReason = await browserDriver.browserCloseReason(env, nextSessionId);
     await browser.close().catch(() => {});
     if (!closeReason) throw err;
     const message = err instanceof Error ? err.message : String(err);
@@ -341,8 +292,7 @@ async function captureQueue(
   };
   try {
     for (let row = job.queue.shift(); row; row = job.queue.shift()) {
-      if (!page || pageViewport !== row.viewport)
-        page = await freshPage(row.viewport);
+      if (!page || pageViewport !== row.viewport) page = await freshPage(row.viewport);
       const target = {
         url: `${job.base}?id=${encodeURIComponent(row.story_id)}&viewMode=story`,
       };
@@ -359,11 +309,7 @@ async function captureQueue(
   }
 }
 
-async function captureRow(
-  page: Page,
-  target: { url: string },
-  row: SnapshotRow,
-): Promise<CaptureResult> {
+async function captureRow(page: Page, target: { url: string }, row: SnapshotRow): Promise<CaptureResult> {
   try {
     return await browserDriver.captureStory(page, target);
   } catch (err) {
@@ -374,10 +320,7 @@ async function captureRow(
   }
 }
 
-export async function chooseBaseline(
-  env: Env,
-  buildId: string,
-): Promise<string | null> {
+export async function chooseBaseline(env: Env, buildId: string): Promise<string | null> {
   const build = await getBuild(env, buildId);
   // One statement while still capturing, so a failed build cannot revive. See spec/build-lifecycle.ts.
   const moved = await env.DB.prepare(
@@ -407,25 +350,14 @@ export async function chooseBaseline(
   throw cancelledError(current);
 }
 
-const cancelledError = (build: BuildRow) =>
-  new NonRetryableError(build.error ?? "The build was cancelled");
+const cancelledError = (build: BuildRow) => new NonRetryableError(build.error ?? "The build was cancelled");
 
-async function cancelled(
-  env: Env,
-  buildId: string,
-): Promise<NonRetryableError> {
+async function cancelled(env: Env, buildId: string): Promise<NonRetryableError> {
   return cancelledError(await getBuild(env, buildId));
 }
 
-async function readImage(
-  env: Env,
-  buildId: string,
-  snapshotId: number,
-  kind: ImageKind,
-) {
-  const obj = await env.BUCKET.get(
-    keys.snapshotImage(buildId, snapshotId, kind),
-  );
+async function readImage(env: Env, buildId: string, snapshotId: number, kind: ImageKind) {
+  const obj = await env.BUCKET.get(keys.snapshotImage(buildId, snapshotId, kind));
   return obj ? new Uint8Array(await obj.arrayBuffer()) : null;
 }
 
@@ -471,16 +403,8 @@ async function compareSnapshot(
   if (!diff.diffPng) return unchanged;
   const diffHash = await sha256Hex(diff.diffPng);
   await Promise.all([
-    env.BUCKET.put(
-      keys.snapshotImage(row.build_id, row.id, "baseline"),
-      before,
-      PNG,
-    ),
-    env.BUCKET.put(
-      keys.snapshotImage(row.build_id, row.id, "diff"),
-      diff.diffPng,
-      PNG,
-    ),
+    env.BUCKET.put(keys.snapshotImage(row.build_id, row.id, "baseline"), before, PNG),
+    env.BUCKET.put(keys.snapshotImage(row.build_id, row.id, "diff"), diff.diffPng, PNG),
   ]);
   return {
     status: "changed",
@@ -528,14 +452,8 @@ export async function compareBatch(env: Env, buildId: string): Promise<number> {
     "UPDATE snapshots SET status = ?, baseline_hash = ?, diff_hash = ?, diff_pixels = ? WHERE id = ?",
   );
   for (const row of rows) {
-    const c = await compareSnapshot(
-      env,
-      row,
-      baselines.get(`${row.story_id}@${row.viewport}`),
-    );
-    await update
-      .bind(c.status, c.baselineHash, c.diffHash, c.diffPixels, row.id)
-      .run();
+    const c = await compareSnapshot(env, row, baselines.get(`${row.story_id}@${row.viewport}`));
+    await update.bind(c.status, c.baselineHash, c.diffHash, c.diffPixels, row.id).run();
   }
 
   const left = await env.DB.prepare(
@@ -546,10 +464,7 @@ export async function compareBatch(env: Env, buildId: string): Promise<number> {
   return left?.n ?? 0;
 }
 
-async function acceptChangesReviewedOnPullRequest(
-  env: Env,
-  buildId: string,
-): Promise<void> {
+async function acceptChangesReviewedOnPullRequest(env: Env, buildId: string): Promise<void> {
   await env.DB.prepare(
     `UPDATE snapshots SET review = 'accepted', reviewed_by = 'auto (default branch)', reviewed_at = ?
      WHERE build_id = ? AND status IN ('changed', 'new') AND review IS NULL`,
@@ -562,10 +477,8 @@ export async function finishBuild(env: Env, buildId: string): Promise<void> {
   const build = await getBuild(env, buildId);
   if (FINISHED.includes(build.status)) return;
   const project = await getProject(env, build.project_id);
-  if (build.branch === project.default_branch)
-    await acceptChangesReviewedOnPullRequest(env, buildId);
-  if (!(await settleBuild(env, buildId, ["comparing"])))
-    throw await cancelled(env, buildId);
+  if (build.branch === project.default_branch) await acceptChangesReviewedOnPullRequest(env, buildId);
+  if (!(await settleBuild(env, buildId, ["comparing"]))) throw await cancelled(env, buildId);
 }
 
 /** Adds a row for each story the baseline has and this build does not. Their baseline images are copied by copyRemovedBatch. */
@@ -587,10 +500,7 @@ export async function markRemoved(env: Env, buildId: string): Promise<void> {
 }
 
 /** Copies the baseline images of removed stories, a bounded batch per call. Returns how many it copied. */
-export async function copyRemovedBatch(
-  env: Env,
-  buildId: string,
-): Promise<number> {
+export async function copyRemovedBatch(env: Env, buildId: string): Promise<number> {
   const { results } = await env.DB.prepare(
     `SELECT id, copy_from FROM snapshots
      WHERE build_id = ? AND status = 'removed' AND copy_from IS NOT NULL
@@ -599,20 +509,13 @@ export async function copyRemovedBatch(
     .bind(buildId, REMOVED_COPY_BATCH)
     .all<{ id: number; copy_from: number }>();
   for (const row of results) {
-    await copyImage(
-      env,
-      { buildId, snapshotId: row.id, kind: "baseline" },
-      row.copy_from,
-    );
+    await copyImage(env, { buildId, snapshotId: row.id, kind: "baseline" }, row.copy_from);
     await clearCopy(env, row.id);
   }
   return results.length;
 }
 
-export async function countSnapshots(
-  env: Env,
-  buildId: string,
-): Promise<Counts> {
+export async function countSnapshots(env: Env, buildId: string): Promise<Counts> {
   const { results } = await env.DB.prepare(
     "SELECT status, review, COUNT(*) AS n FROM snapshots WHERE build_id = ? GROUP BY status, review",
   )
@@ -631,9 +534,7 @@ export async function countSnapshots(
   };
   for (const { status, review, n } of results) {
     if (status !== "removed") counts.total += n;
-    if (status in counts)
-      counts[status as "unchanged" | "changed" | "new" | "removed" | "error"] +=
-        n;
+    if (status in counts) counts[status as "unchanged" | "changed" | "new" | "removed" | "error"] += n;
     if (status === "changed" || status === "new") {
       if (review === "accepted") counts.accepted += n;
       else if (review === "rejected") counts.rejected += n;
@@ -654,11 +555,7 @@ const FINISHED: BuildStatus[] = ["passed", ...REVIEWABLE];
  * Counts the snapshots and writes the status they give in one statement, only while the status is in
  * `from`, so that a verdict written meanwhile cannot be overwritten. See spec/build-lifecycle.ts.
  */
-export async function settleBuild(
-  env: Env,
-  buildId: string,
-  from: BuildStatus[],
-): Promise<BuildRow | null> {
+export async function settleBuild(env: Env, buildId: string, from: BuildStatus[]): Promise<BuildRow | null> {
   const build = await env.DB.prepare(
     `UPDATE builds SET status = settled.status, error = settled.error,
                        finished_at = COALESCE(finished_at, ?1)
@@ -693,18 +590,11 @@ export async function settleBuild(
     .first<BuildRow>();
   if (!build) return null;
   const counts = await countSnapshots(env, buildId);
-  await reportToGitHub(
-    env,
-    await getProject(env, build.project_id),
-    build,
-    counts,
-    buildUrl(build),
-  );
+  await reportToGitHub(env, await getProject(env, build.project_id), build, counts, buildUrl(build));
   return build;
 }
 
-export const isReviewable = (build: BuildRow) =>
-  REVIEWABLE.includes(build.status);
+export const isReviewable = (build: BuildRow) => REVIEWABLE.includes(build.status);
 
 export async function reviewSnapshots(
   env: Env,
@@ -733,17 +623,11 @@ export async function reviewSnapshots(
       snapshotIds ? JSON.stringify(snapshotIds) : notNullSentinel,
     )
     .run();
-  return (
-    (await settleBuild(env, buildId, REVIEWABLE)) ?? getBuild(env, buildId)
-  );
+  return (await settleBuild(env, buildId, REVIEWABLE)) ?? getBuild(env, buildId);
 }
 
 /** Fails only a build in progress: a finished build stays as it is, a failed one keeps its reason. */
-export async function failBuild(
-  env: Env,
-  buildId: string,
-  message: string,
-): Promise<void> {
+export async function failBuild(env: Env, buildId: string, message: string): Promise<void> {
   const build = await env.DB.prepare(
     `UPDATE builds SET status = 'failed', error = ?, finished_at = ?
      WHERE id = ? AND status IN ('capturing', 'comparing')
@@ -753,23 +637,11 @@ export async function failBuild(
     .first<BuildRow>();
   if (!build) return;
   const counts = await countSnapshots(env, buildId);
-  await reportToGitHub(
-    env,
-    await getProject(env, build.project_id),
-    build,
-    counts,
-    buildUrl(build),
-  );
+  await reportToGitHub(env, await getProject(env, build.project_id), build, counts, buildUrl(build));
 }
 
 export async function reportStarted(env: Env, buildId: string): Promise<void> {
   const build = await getBuild(env, buildId);
   const counts = await countSnapshots(env, buildId);
-  await reportToGitHub(
-    env,
-    await getProject(env, build.project_id),
-    build,
-    counts,
-    buildUrl(build),
-  );
+  await reportToGitHub(env, await getProject(env, build.project_id), build, counts, buildUrl(build));
 }
