@@ -10,16 +10,14 @@ import styles from "./TokensPage.module.css";
 
 function NewToken({ onCreated }: { onCreated: (token: string) => void }) {
   const [name, setName] = useState("");
-  const [canReview, setCanReview] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
     try {
-      const res = await api<{ token: string }>("/api/tokens", { method: "POST", body: { name, canReview } });
+      const res = await api<{ token: string }>("/api/tokens", { method: "POST", body: { name } });
       setName("");
-      setCanReview(false);
       onCreated(res.token);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not create the token.");
@@ -39,10 +37,6 @@ function NewToken({ onCreated }: { onCreated: (token: string) => void }) {
           onChange={(e) => setName(e.target.value)}
         />
       </div>
-      <label className={styles.check}>
-        <input type="checkbox" checked={canReview} onChange={(e) => setCanReview(e.target.checked)} />
-        Allow accepting and rejecting changes
-      </label>
       <Button variant="primary">Create token</Button>
       {error && (
         <div className={styles.error}>
@@ -75,8 +69,9 @@ export function TokensPage() {
     <Page>
       <PageHead title="MCP tokens" />
       <Lede>
-        A token lets a coding agent read the builds and screenshots of every project over MCP. What the agent
-        does with it is recorded under your name. Uploading from CI uses a project's upload token instead.
+        A token lets a coding agent read the builds and screenshots of every project over MCP. It cannot
+        accept or reject changes; reviews require a signed-in person in the collima UI. Uploading from CI uses
+        a project's upload token instead.
       </Lede>
       <NewToken
         onCreated={(token) => {
@@ -92,7 +87,7 @@ export function TokensPage() {
             <li key={token.id} className={styles.token}>
               <RowMain
                 title={token.name}
-                detail={`${token.canReview ? "Can read and review" : "Read only"}, created by ${token.owner} ${timeAgo(token.createdAt)}`}
+                detail={`Read only, created by ${token.owner} ${timeAgo(token.createdAt)}`}
               />
               <Muted>{token.lastUsedAt ? `Last used ${timeAgo(token.lastUsedAt)}` : "Never used"}</Muted>
               <Button onClick={() => revoke(token)}>Revoke</Button>

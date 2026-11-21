@@ -9,6 +9,7 @@ import {
   logout,
   resolveIdentity,
 } from "./auth";
+import { ciProvenanceAudience, verifyCiProvenance } from "./ci-provenance";
 import { demoAvailability, latestDemoBuildId, readDemoBuild, readDemoImage, readDemoProject } from "./demo";
 import type { ApiTokenRow, BuildRow, Env, ProjectRow, SnapshotRow } from "./env";
 import { browserMsToday, limits } from "./limits";
@@ -36,7 +37,7 @@ const MAX_FILE_BYTES = 95 * 1024 * 1024;
 const MAX_API_TOKENS = 100;
 
 function publicOrigin(env: Env, req: Request): string {
-  return (env.PUBLIC_URL || new URL(req.url).origin).replace(/\/$/, "");
+  return new URL(env.PUBLIC_URL || req.url).origin;
 }
 
 app.get("/api/me", async (c) => {
@@ -89,19 +90,20 @@ interface BuildRequest {
   pr?: number;
   baseBranch?: string;
   viewports?: number[];
+  provenance?: string;
   files?: { path: string; hash: string; size: number }[];
 }
 
 class RequestError extends Error {
   constructor(
     message: string,
-    public status: 400 | 413 = 400,
+    public status: 400 | 403 | 413 = 400,
   ) {
     super(message);
   }
 }
 
-function checkCommitAndBranch(body: BuildRequest): void {
+function checkCommitAndBranch(body: BuildRequest): { branch: string; commit: string } {
   if (!body.branch || !body.commit) throw new RequestError("branch and commit are required");
   // The commit is interpolated into a GitHub API path.
   if (typeof body.commit !== "string" || !COMMIT_RE.test(body.commit)) {
@@ -110,6 +112,7 @@ function checkCommitAndBranch(body: BuildRequest): void {
   if (typeof body.branch !== "string" || body.branch.length > 255) {
     throw new RequestError("branch must be a string of at most 255 characters");
   }
+  return { branch: body.branch, commit: body.commit };
 }
 
 function manifestOf(files: NonNullable<BuildRequest["files"]>, maxBuildBytes: number): Manifest {
@@ -155,15 +158,55 @@ async function extendFileRetention(env: Env, projectId: string, hashes: string[]
     .run();
 }
 
+async function hasTrustedCiProvenance(
+  env: Env,
+  project: ProjectRow,
+  origin: string,
+  identity: { branch: string; commit: string },
+  body: BuildRequest,
+  manifest: Manifest,
+  viewports: number[],
+): Promise<boolean> {
+  if (body.provenance === undefined) return false;
+  if (typeof body.provenance !== "string" || body.provenance.length > 16_384) {
+    throw new RequestError("Invalid CI provenance");
+  }
+  const declaration = {
+    ...identity,
+    message: body.message,
+    pr: body.pr,
+    baseBranch: body.baseBranch,
+    viewports,
+    files: Object.entries(manifest).map(([path, hash]) => ({ path, hash })),
+  };
+  const audience = await ciProvenanceAudience(origin, declaration);
+  if (!(await verifyCiProvenance(env, body.provenance, project, audience, declaration))) {
+    throw new RequestError("Invalid CI provenance", 403);
+  }
+  return true;
+}
+
 ci.post("/builds", async (c) => {
   const project = c.var.project;
   const body = await c.req.json<BuildRequest>();
+  const origin = publicOrigin(c.env, c.req.raw);
   let manifest: Manifest;
   let viewports: number[];
+  let buildIdentity: { branch: string; commit: string };
+  let trustedCi: boolean;
   try {
-    checkCommitAndBranch(body);
+    buildIdentity = checkCommitAndBranch(body);
     manifest = manifestOf(body.files ?? [], limits(c.env).maxBuildBytes);
     viewports = viewportsOf(body);
+    trustedCi = await hasTrustedCiProvenance(
+      c.env,
+      project,
+      origin,
+      buildIdentity,
+      body,
+      manifest,
+      viewports,
+    );
   } catch (err) {
     if (err instanceof RequestError) return c.json({ error: err.message }, err.status);
     throw err;
@@ -178,21 +221,22 @@ ci.post("/builds", async (c) => {
   );
   const inserted = await c.env.DB.prepare(
     `INSERT INTO builds (id, project_id, number, branch, commit_sha, commit_message, pr_number,
-                         base_branch, status, viewports, origin, created_at, content_hash)
-     SELECT ?, ?, COALESCE(MAX(number), 0) + 1, ?, ?, ?, ?, ?, 'uploading', ?, ?, ?, ?
+                         base_branch, status, viewports, origin, trusted_ci, created_at, content_hash)
+     SELECT ?, ?, COALESCE(MAX(number), 0) + 1, ?, ?, ?, ?, ?, 'uploading', ?, ?, ?, ?, ?
      FROM builds WHERE project_id = ?
      RETURNING number`,
   )
     .bind(
       id,
       project.id,
-      body.branch,
-      body.commit,
+      buildIdentity.branch,
+      buildIdentity.commit,
       body.message?.slice(0, 500) ?? null,
       Number.isInteger(body.pr) ? body.pr : null,
       body.baseBranch || project.default_branch,
       JSON.stringify(viewports),
-      publicOrigin(c.env, c.req.raw),
+      origin,
+      trustedCi ? 1 : 0,
       now(),
       contentHash,
       project.id,
@@ -212,7 +256,7 @@ ci.post("/builds", async (c) => {
     id,
     number: inserted?.number ?? 0,
     missing: results.map((r) => r.hash),
-    url: `${publicOrigin(c.env, c.req.raw)}/builds/${id}`,
+    url: `${origin}/builds/${id}`,
   });
 });
 
@@ -427,6 +471,7 @@ function publicBuild(b: BuildRow) {
     baseBranch: b.base_branch,
     baselineBuildId: b.baseline_build_id,
     status: b.status,
+    trustedCi: b.trusted_ci === 1,
     viewports: JSON.parse(b.viewports) as number[],
     error: b.error,
     createdAt: b.created_at,
@@ -675,7 +720,6 @@ api.get("/tokens", async (c) => {
     tokens: results.map((row) => ({
       id: row.id,
       name: row.name,
-      canReview: row.can_review === 1,
       owner: row.owner_name,
       createdAt: row.created_at,
       lastUsedAt: row.last_used_at,
@@ -684,7 +728,7 @@ api.get("/tokens", async (c) => {
 });
 
 api.post("/tokens", async (c) => {
-  const body = await c.req.json<{ name?: string; canReview?: boolean }>();
+  const body = await c.req.json<{ name?: string }>();
   const name = typeof body.name === "string" ? body.name.trim() : "";
   if (!name || name.length > 100) return c.json({ error: "Name must be 1 to 100 characters" }, 400);
   const count = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM api_tokens").first<{ n: number }>();
@@ -702,15 +746,7 @@ api.post("/tokens", async (c) => {
     `INSERT INTO api_tokens (id, name, token_hash, can_review, owner_sub, owner_name, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
   )
-    .bind(
-      id,
-      name,
-      await sha256Hex(token),
-      body.canReview === true ? 1 : 0,
-      c.var.identity.sub,
-      c.var.identity.name,
-      now(),
-    )
+    .bind(id, name, await sha256Hex(token), 0, c.var.identity.sub, c.var.identity.name, now())
     .run();
   // Returned once; only the hash is stored.
   return c.json({ id, token });

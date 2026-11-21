@@ -13,7 +13,6 @@ import {
   solid,
   storybook,
   type TestEnv,
-  upload,
 } from "./helpers";
 
 installFakeCapture();
@@ -40,6 +39,9 @@ beforeEach(async () => {
   uploadToken = await createProject(t, cookie);
   readToken = await createMcpToken(t, cookie);
   reviewToken = await createMcpToken(t, cookie, { canReview: true });
+  await t.env.DB.prepare("UPDATE api_tokens SET can_review = 1 WHERE token_hash = ?")
+    .bind(await sha256Hex(reviewToken))
+    .run();
   for (const [id, png] of Object.entries({ "a--a": WHITE, "b--b": WHITE, "c--c": WHITE }))
     fake.renders.set(id, png);
   mainBuild = await build(t, uploadToken, storybook({ "a--a": {}, "b--b": {} }, { v: "1" }), {
@@ -311,37 +313,17 @@ describe("what a token may do", () => {
     expect((await detail(t, cookie, featureBuild)).build.status).toBe("pending");
   });
 
-  it("offers reviewing to a token created with that right", async () => {
+  it("does not offer reviewing to legacy review-enabled tokens", async () => {
     const { result } = (await (await rpc("tools/list", undefined, reviewToken)).json()) as Json;
-    expect(result.tools.map((x: Json) => x.name)).toContain("review_snapshots");
-  });
+    expect(result.tools.map((x: Json) => x.name)).not.toContain("review_snapshots");
 
-  it("accepts, rejects and undoes in the name of the token's owner", async () => {
-    const { snapshots } = await toolJson("get_build", { buildId: featureBuild });
-    const [changed, added] = snapshots.map((s: Json) => s.id);
-    const review = (args: Json) =>
-      toolJson("review_snapshots", { buildId: featureBuild, ...args }, reviewToken);
-
-    expect((await review({ review: "rejected", snapshotIds: [changed] })).status).toBe("rejected");
-    expect((await review({ review: "undo", snapshotIds: [changed] })).status).toBe("pending");
-    expect(await review({ review: "accepted" })).toMatchObject({
-      status: "accepted",
-      counts: { accepted: 2 },
-    });
-
-    const reviewed = (await detail(t, cookie, featureBuild)).snapshots.find((s: Json) => s.id === added);
-    expect(reviewed).toMatchObject({ review: "accepted", reviewedBy: "reviewer (via MCP)" });
-  });
-
-  it("refuses reviews that make no sense", async () => {
-    const review = (args: Json) => tool("review_snapshots", args, reviewToken);
-    expect((await review({ buildId: featureBuild, review: "maybe" })).isError).toBe(true);
-    expect((await review({ buildId: featureBuild, review: "undo" })).isError).toBe(true);
-    const running = await upload(t, uploadToken, storybook({ "a--a": {} }, { v: "3" }), { branch: "x" });
-    expect(await review({ buildId: running.id, review: "accepted" })).toMatchObject({
-      isError: true,
-      content: [{ text: "A capturing build cannot be reviewed" }],
-    });
+    const res = await rpc(
+      "tools/call",
+      { name: "review_snapshots", arguments: { buildId: featureBuild, review: "accepted" } },
+      reviewToken,
+    );
+    expect(((await res.json()) as Json).error).toMatchObject({ code: -32602 });
+    expect((await detail(t, cookie, featureBuild)).build.status).toBe("pending");
   });
 
   it("stops working when it is revoked", async () => {

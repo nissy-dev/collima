@@ -67,29 +67,66 @@ describe("first build on the default branch", () => {
     expect(fake.allowedHosts).toEqual(["vrt.test"]);
   });
 
-  it("has no baseline, so everything is new and accepted automatically", async () => {
+  it("needs human review when an upload has no trusted CI provenance", async () => {
     render({ "button--primary": WHITE, "button--ghost": RED });
     const id = await build(t, token, versionedStorybook("1", ["button--primary", "button--ghost"]), {
       branch: "main",
+      trustedCi: false,
     });
 
     const d = await detail(t, cookie, id);
     expect(d.build).toMatchObject({
       number: 1,
-      status: "accepted",
+      status: "pending",
       baselineBuildId: null,
     });
     expect(d.counts).toMatchObject({
       total: 2,
       new: 2,
-      accepted: 2,
-      unreviewed: 0,
+      accepted: 0,
+      unreviewed: 2,
     });
     expect(d.snapshots.map((s: Json) => [s.status, s.review, s.reviewedBy])).toEqual([
-      ["new", "accepted", "auto (default branch)"],
-      ["new", "accepted", "auto (default branch)"],
+      ["new", null, null],
+      ["new", null, null],
     ]);
     expect(d.snapshots[0]).toMatchObject({ width: 40, height: 20 });
+  });
+
+  it("automatically accepts a trusted GitHub Actions build", async () => {
+    render({ "button--primary": WHITE });
+    const created = await upload(
+      t,
+      token,
+      versionedStorybook("1", ["button--primary"]),
+      { branch: "main" },
+      async (buildId) => {
+        await t.env.DB.prepare("UPDATE builds SET trusted_ci = 1 WHERE id = ?").bind(buildId).run();
+      },
+    );
+    await runWorkflow(t, created.id);
+
+    const d = await detail(t, cookie, created.id);
+    expect(d.build).toMatchObject({ trustedCi: true, status: "accepted" });
+    expect(d.snapshots[0]).toMatchObject({ review: "accepted", reviewedBy: "auto (default branch)" });
+  });
+
+  it("does not auto-accept a trusted pull request whose branch is named main", async () => {
+    render({ "button--primary": WHITE });
+    const created = await upload(
+      t,
+      token,
+      versionedStorybook("1", ["button--primary"]),
+      { branch: "main", pr: 12 },
+      async (buildId) => {
+        await t.env.DB.prepare("UPDATE builds SET trusted_ci = 1 WHERE id = ?").bind(buildId).run();
+      },
+    );
+    await runWorkflow(t, created.id);
+
+    const d = await detail(t, cookie, created.id);
+    expect(d.build).toMatchObject({ trustedCi: true, status: "pending" });
+    expect(d.snapshots[0]).toMatchObject({ review: null, reviewedBy: null });
   });
 
   it("records the browser time it used", async () => {
@@ -237,6 +274,27 @@ describe("review", () => {
     });
     const s = byStory(await detail(t, cookie, id));
     expect(s["a--a@1280"]).toMatchObject({ review: null, reviewedBy: null });
+  });
+
+  it("replaces GitHub success with pending when an untrusted review is undone", async () => {
+    await t.env.DB.prepare("UPDATE projects SET repo = ?").bind("acme/app").run();
+    await t.env.DB.prepare("UPDATE builds SET trusted_ci = 0 WHERE id = ?").bind(id).run();
+    t.env.GITHUB_TOKEN = "ghp_test";
+    const states: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        states.push(JSON.parse(init.body as string).state);
+        return Response.json({}, { status: 201 });
+      }),
+    );
+    try {
+      await review(id, { snapshotIds: [changed, added], review: "accepted" });
+      await review(id, { snapshotIds: [changed], review: null });
+      expect(states).toEqual(["success", "pending"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("applies a review without ids to everything still undecided", async () => {

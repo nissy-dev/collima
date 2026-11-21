@@ -15,10 +15,17 @@ let url;
 let token;
 let cookie;
 let dir;
+let oidcAudiences;
 
 beforeAll(async () => {
   t = await createTestEnv();
   server = createServer(async (req, res) => {
+    if (req.url.startsWith("/oidc?")) {
+      oidcAudiences.push(new URL(req.url, url).searchParams.get("audience"));
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ value: "not-a-jwt" }));
+      return;
+    }
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = Buffer.concat(chunks);
@@ -44,6 +51,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await t.reset();
   fake.reset();
+  oidcAudiences = [];
   cookie = await login(t);
   token = await createProject(t, cookie);
 });
@@ -115,6 +123,38 @@ describe("vrt upload", () => {
     expect(t.startedWorkflows).toHaveLength(1);
   });
 
+  it("requests GitHub OIDC provenance bound to the outgoing upload", async () => {
+    const sb = await writeStorybook("oidc", storybook({ "a--a": {} }));
+    const args = [
+      "upload",
+      sb,
+      "--url",
+      url,
+      "--token",
+      token,
+      "--branch",
+      "main",
+      "--commit",
+      "abc1234",
+      "--no-wait",
+    ];
+    const env = {
+      ACTIONS_ID_TOKEN_REQUEST_URL: `${url}/oidc?api-version=2.0`,
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: "request-token",
+    };
+    const first = await vrt(args, env);
+    const second = await vrt([...args.slice(0, -1), ...args.slice(-1)], {
+      ...env,
+    });
+
+    expect(first.code).toBe(2);
+    expect(first.stderr).toContain("Invalid CI provenance");
+    expect(second.code).toBe(2);
+    expect(oidcAudiences).toHaveLength(2);
+    expect(oidcAudiences[0]).toMatch(/^collima:http:\/\/127\.0\.0\.1:\d+:[0-9a-f]{64}$/);
+    expect(oidcAudiences[1]).toBe(oidcAudiences[0]);
+  });
+
   it("uploads only the files that changed since the last build", async () => {
     const files = storybook({ "a--a": {} }, { "assets/app.js": "console.log(1)" });
     const args = ["--url", url, "--token", token, "--branch", "main", "--commit", "abc1234", "--no-wait"];
@@ -161,7 +201,17 @@ describe("vrt upload", () => {
   });
 
   it("waits for the result: 0 when nothing needs a review, 1 when changes do", async () => {
-    t.onWorkflowCreate = async (id) => void (await runWorkflow(t, id));
+    t.onWorkflowCreate = async (id) => {
+      await runWorkflow(t, id);
+      const row = await t.env.DB.prepare("SELECT branch FROM builds WHERE id = ?").bind(id).first();
+      if (row.branch === "main") {
+        await call(t, `/api/builds/${id}/review`, {
+          method: "POST",
+          cookie,
+          body: { review: "accepted" },
+        });
+      }
+    };
     const args = ["--url", url, "--token", token, "--commit", "abc1234"];
     fake.renders.set("a--a", solid(20, 20, [255, 255, 255]));
     const main = await vrt([

@@ -192,7 +192,6 @@ describe("MCP tokens", () => {
       {
         id,
         name: "My laptop",
-        canReview: false,
         owner: "reviewer",
         createdAt: expect.any(Number),
         lastUsedAt: null,
@@ -201,7 +200,7 @@ describe("MCP tokens", () => {
     expect(JSON.stringify(tokens)).not.toContain(token);
   });
 
-  it("only gives the right to review when asked for it explicitly", async () => {
+  it("never grants a right to review through the token creation API", async () => {
     for (const canReview of [true, "true", 1]) {
       await call(t, "/api/tokens", {
         method: "POST",
@@ -210,8 +209,10 @@ describe("MCP tokens", () => {
       });
     }
     const tokens = await list();
-    expect(tokens.filter((x: Json) => x.canReview).map((x: Json) => x.name)).toEqual(["true"]);
     expect(tokens).toHaveLength(3);
+    expect(tokens.every((token: Json) => !("canReview" in token))).toBe(true);
+    const rows = await t.env.DB.prepare("SELECT can_review FROM api_tokens").all<{ can_review: number }>();
+    expect(rows.results.map((row) => row.can_review)).toEqual([0, 0, 0]);
   });
 
   it("requires a name of a reasonable length", async () => {
@@ -466,6 +467,30 @@ describe("uploading a build", () => {
     const res = await create(body);
     expect(res.status).toBe(400);
     expect((await json(res)).error).toEqual(expect.any(String));
+  });
+
+  it("rejects invalid supplied CI provenance before creating a build", async () => {
+    const res = await create({
+      branch: "main",
+      commit: "abc1234",
+      files: valid,
+      provenance: "not-a-jwt",
+    });
+    expect(res.status).toBe(403);
+    expect(await json(res)).toEqual({ error: "Invalid CI provenance" });
+    const row = await t.env.DB.prepare("SELECT COUNT(*) AS n FROM builds").first<{ n: number }>();
+    expect(row?.n).toBe(0);
+  });
+
+  it("rejects malformed CI provenance", async () => {
+    const res = await create({
+      branch: "main",
+      commit: "abc1234",
+      files: valid,
+      provenance: 123,
+    });
+    expect(res.status).toBe(400);
+    expect(await json(res)).toEqual({ error: "Invalid CI provenance" });
   });
 
   it("rejects a Storybook above MAX_BUILD_MB", async () => {

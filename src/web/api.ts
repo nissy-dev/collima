@@ -22,7 +22,6 @@ export interface Me {
 export interface McpToken {
   id: string;
   name: string;
-  canReview: boolean;
   owner: string;
   createdAt: number;
   lastUsedAt: number | null;
@@ -50,6 +49,7 @@ export interface Build {
   baseBranch: string;
   baselineBuildId: string | null;
   status: BuildStatus;
+  trustedCi: boolean;
   viewports: number[];
   error: string | null;
   createdAt: number;

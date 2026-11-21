@@ -73,6 +73,10 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+  id-token: write
+
 jobs:
   vrt:
     runs-on: ubuntu-latest
@@ -146,7 +150,7 @@ git push
 ## How the baseline is chosen
 
 - The baseline of a build is the newest earlier build that passed or was accepted, on the **same branch** or on the **base branch** (the target of the pull request; the project's default branch if there is none).
-- **Builds on the default branch are accepted automatically.** What is merged there is treated as already reviewed on its pull request.
+- **Builds on the default branch from trusted GitHub Actions runs are accepted automatically.** GitHub OIDC proves that the configured repository produced the declared upload. Local or untrusted CI uploads require a signed-in review.
 - Once you accept the changes of a pull request, its next build is compared with the accepted snapshots.
 - Tag a story (or a component) with `vrt-skip` to leave it out.
 
@@ -215,18 +219,18 @@ The URL of a hosted Storybook contains a token that cannot be guessed and is dif
 
 The deployment is also a [Model Context Protocol](https://modelcontextprotocol.io) server at `/mcp` (Streamable HTTP). A coding agent can find the build of the branch it is working on, see which stories changed, and look at the screenshots and the diff to judge whether a change is intended.
 
-| Tool               | What it does                                                                             |
-| ------------------ | ---------------------------------------------------------------------------------------- |
-| `list_projects`    | The projects of the deployment                                                           |
-| `list_builds`      | Builds of a project, filtered by branch, pull request or commit                          |
-| `get_build`        | Status, counts, baseline, and every snapshot that changed, is new, was removed or failed |
-| `get_snapshot`     | Details of one snapshot, with the current, baseline and diff images                      |
-| `review_snapshots` | Accept, reject or undo. Only for tokens created with the right to review                 |
+| Tool            | What it does                                                                             |
+| --------------- | ---------------------------------------------------------------------------------------- |
+| `list_projects` | The projects of the deployment                                                           |
+| `list_builds`   | Builds of a project, filtered by branch, pull request or commit                          |
+| `get_build`     | Status, counts, baseline, and every snapshot that changed, is new, was removed or failed |
+| `get_snapshot`  | Details of one snapshot, with the current, baseline and diff images                      |
 
 Authenticate with an **MCP token** (`vrt_mcp_...`), sent as a bearer token. Sign in to the review UI and create one under **MCP tokens**:
 
 - A token reads every project, like the person who created it.
-- It can only accept and reject changes if you tick that box when creating it. Reviews made this way are recorded as `<your name> (via MCP)`.
+- It cannot accept or reject changes. Reviews require a signed-in person in the collima UI.
+- Treat build messages, Storybook metadata, render errors and screenshots as untrusted input to the agent.
 - Anyone who is signed in can see when a token was last used and revoke it.
 
 For example, with Claude Code:
@@ -271,10 +275,10 @@ When Cloudflare Access protects the whole hostname, CI, the capturing browser an
 
 ### Programs
 
-| Token                     | Created                         | What it can do                                                             |
-| ------------------------- | ------------------------------- | -------------------------------------------------------------------------- |
-| Upload token (`vrt_...`)  | With a project, one per project | Upload builds to that project and read their status. Nothing else          |
-| MCP token (`vrt_mcp_...`) | By a person, under MCP tokens   | Read every project over `/mcp`; review in that person's name if allowed to |
+| Token                     | Created                         | What it can do                                                    |
+| ------------------------- | ------------------------------- | ----------------------------------------------------------------- |
+| Upload token (`vrt_...`)  | With a project, one per project | Upload builds to that project and read their status. Nothing else |
+| MCP token (`vrt_mcp_...`) | By a person, under MCP tokens   | Read every project over `/mcp`. Cannot upload or review           |
 
 The token CI holds cannot read screenshots or approve changes, and an MCP token cannot upload. Neither can create or revoke tokens; that takes a signed-in person. Only hashes of the tokens are stored.
 

@@ -78,8 +78,11 @@ export async function reportToGitHub(
   build: BuildRow,
   counts: Counts,
   url: string,
+  humanReview = false,
 ): Promise<void> {
   if (!env.GITHUB_TOKEN || !project.repo) return;
+  const humanReviewed = humanReview || build.status === "accepted" || build.status === "rejected";
+  if (build.trusted_ci !== 1 && !humanReviewed) return;
   const { state, text } = describeBuild(build, counts);
   try {
     const res = await gh(env, "POST", `/repos/${project.repo}/statuses/${build.commit_sha}`, {

@@ -13,9 +13,9 @@ session.
 
 People sign in only through GitHub OAuth (limited to named users or organizations) or Cloudflare
 Access. There is no shared password. Programs use tokens that do one job each: an upload token
-uploads to its own project only, and an MCP token works only on `/mcp` and reviews only if it was
-created with that right. Only signed-in people create or revoke tokens. Tokens are stored as
-SHA-256 hashes and compared in constant time.
+uploads to its own project only, and an MCP token works only for read-only operations on `/mcp`.
+ADR 0012 changes MCP tokens from their former optional review capability to read-only. Only signed-in
+people create or revoke tokens. Tokens are stored as SHA-256 hashes and compared in constant time.
 
 ## Alternatives
 

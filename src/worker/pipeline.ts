@@ -477,7 +477,9 @@ export async function finishBuild(env: Env, buildId: string): Promise<void> {
   const build = await getBuild(env, buildId);
   if (FINISHED.includes(build.status)) return;
   const project = await getProject(env, build.project_id);
-  if (build.branch === project.default_branch) await acceptChangesReviewedOnPullRequest(env, buildId);
+  if (build.trusted_ci === 1 && build.pr_number === null && build.branch === project.default_branch) {
+    await acceptChangesReviewedOnPullRequest(env, buildId);
+  }
   if (!(await settleBuild(env, buildId, ["comparing"]))) throw await cancelled(env, buildId);
 }
 
@@ -555,7 +557,12 @@ const FINISHED: BuildStatus[] = ["passed", ...REVIEWABLE];
  * Counts the snapshots and writes the status they give in one statement, only while the status is in
  * `from`, so that a verdict written meanwhile cannot be overwritten. See spec/build-lifecycle.ts.
  */
-export async function settleBuild(env: Env, buildId: string, from: BuildStatus[]): Promise<BuildRow | null> {
+export async function settleBuild(
+  env: Env,
+  buildId: string,
+  from: BuildStatus[],
+  humanReview = false,
+): Promise<BuildRow | null> {
   const build = await env.DB.prepare(
     `UPDATE builds SET status = settled.status, error = settled.error,
                        finished_at = COALESCE(finished_at, ?1)
@@ -590,7 +597,14 @@ export async function settleBuild(env: Env, buildId: string, from: BuildStatus[]
     .first<BuildRow>();
   if (!build) return null;
   const counts = await countSnapshots(env, buildId);
-  await reportToGitHub(env, await getProject(env, build.project_id), build, counts, buildUrl(build));
+  await reportToGitHub(
+    env,
+    await getProject(env, build.project_id),
+    build,
+    counts,
+    buildUrl(build),
+    humanReview,
+  );
   return build;
 }
 
@@ -623,7 +637,7 @@ export async function reviewSnapshots(
       snapshotIds ? JSON.stringify(snapshotIds) : notNullSentinel,
     )
     .run();
-  return (await settleBuild(env, buildId, REVIEWABLE)) ?? getBuild(env, buildId);
+  return (await settleBuild(env, buildId, REVIEWABLE, true)) ?? getBuild(env, buildId);
 }
 
 /** Fails only a build in progress: a finished build stays as it is, a failed one keeps its reason. */

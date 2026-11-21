@@ -179,6 +179,36 @@ async function describeFiles(dir) {
   return { files, byHash };
 }
 
+function provenanceAudience(origin, meta, files) {
+  const canonicalOrigin = new URL(origin).origin;
+  const sorted = files.map(({ path, hash }) => [path, hash]).sort(([a], [b]) => (a < b ? -1 : 1));
+  const declaration = [
+    canonicalOrigin,
+    meta.branch,
+    meta.commit,
+    meta.message ?? null,
+    meta.pr ?? null,
+    meta.baseBranch ?? null,
+    meta.viewports ?? [1280],
+    sorted,
+  ];
+  const digest = createHash("sha256").update(JSON.stringify(declaration)).digest("hex");
+  return `collima:${canonicalOrigin}:${digest}`;
+}
+
+async function githubCiProvenance(origin, meta, files) {
+  const requestUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+  const requestToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+  if (!requestUrl || !requestToken) return undefined;
+  const url = new URL(requestUrl);
+  url.searchParams.set("audience", provenanceAudience(origin, meta, files));
+  const response = await fetch(url, { headers: { authorization: `******` } });
+  if (!response.ok) throw new Error(`GitHub OIDC token request failed (HTTP ${response.status})`);
+  const body = await response.json();
+  if (typeof body.value !== "string" || !body.value) throw new Error("GitHub OIDC response was invalid");
+  return body.value;
+}
+
 async function waitForResult(call, build, exitZeroOnChanges) {
   const started = Date.now();
   let last = "";
@@ -211,7 +241,8 @@ async function main() {
   const { files, byHash } = await describeFiles(options.dir);
   console.log(`Found ${files.length} files in ${options.dir}`);
 
-  const build = await call("POST", "/builds", { ...options.meta, files });
+  const provenance = await githubCiProvenance(options.url, options.meta, files);
+  const build = await call("POST", "/builds", { ...options.meta, files, provenance });
   console.log(`Build #${build.number}: uploading ${build.missing.length} new files`);
 
   const queue = [...build.missing];

@@ -20,6 +20,8 @@ new record and set the old one's status to `Superseded by NNNN`.
 - [0001. Store each build's images under the build](design/0001-per-build-images.md)
 - [0002. Tell a deployment when the template has a newer commit](design/0002-template-update-notice.md)
 - [0003. Publish one project as a read-only demo](design/0003-public-demo.md)
+- [0004. Keep MCP tokens read-only](design/0004-read-only-mcp-tokens.md)
+- [0005. Require trusted CI provenance for automatic decisions](design/0005-authenticated-ci-provenance.md)
 
 ## ADRs
 
@@ -34,3 +36,5 @@ new record and set the old one's status to `Superseded by NNNN`.
 - [0009. Test the deployed Worker end to end on a throwaway stack that the test deletes](adr/0009-throwaway-e2e-stack.md)
 - [0010. Isolate the public demo and deploy it as a reproducible persistent stack](adr/0010-isolated-public-demo.md)
 - [0011. Bound browser sessions capture untrusted stories in retryable batches](adr/0011-bound-browser-sessions.md)
+- [0012. MCP tokens can read results but cannot review them](adr/0012-read-only-mcp.md)
+- [0013. Bind automatic decisions to GitHub Actions provenance](adr/0013-trusted-ci-provenance.md)

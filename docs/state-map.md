@@ -54,7 +54,7 @@ each one turns away every caller not named for it.
 | Anyone          | Finish signing in with GitHub                                                                      | `GET /auth/github/callback`                    | anyone                                 |
 | Anyone          | Sign in as the local developer (localhost only)                                                    | `POST /api/auth/dev`                           | anyone                                 |
 | Anyone          | Sign out                                                                                           | `POST /api/auth/logout`                        | anyone                                 |
-| CI              | Declare the files of a Storybook build                                                             | `POST /api/ci/builds`                          | upload token                           |
+| CI              | Declare the files of a Storybook build and verify optional trusted CI provenance                   | `POST /api/ci/builds`                          | upload token                           |
 | CI              | Upload one file of the build                                                                       | `PUT /api/ci/builds/:id/files/:hash`           | upload token                           |
 | CI              | Start capturing the build                                                                          | `POST /api/ci/builds/:id/finalize`             | upload token                           |
 | CI              | Wait for the result of the build                                                                   | `GET /api/ci/builds/:id`                       | upload token                           |
@@ -70,4 +70,4 @@ each one turns away every caller not named for it.
 | Reviewer        | List the MCP tokens                                                                                | `GET /api/tokens`                              | signed-in user                         |
 | Reviewer        | Create an MCP token                                                                                | `POST /api/tokens`                             | signed-in user                         |
 | Reviewer        | Revoke an MCP token                                                                                | `DELETE /api/tokens/:id`                       | signed-in user                         |
-| Agent           | Read builds and screenshots, and review if the token allows it                                     | `POST /mcp`                                    | MCP token                              |
+| Agent           | Read builds and screenshots                                                                        | `POST /mcp`                                    | MCP token                              |

@@ -4,6 +4,7 @@ import costSql from "../../migrations/0002_cost_controls.sql?raw";
 import uploadSql from "../../migrations/0003_upload_accounting.sql?raw";
 import tokensSql from "../../migrations/0004_tokens.sql?raw";
 import imageCopiesSql from "../../migrations/0005_image_copies.sql?raw";
+import ciProvenanceSql from "../../migrations/0006_ci_provenance.sql?raw";
 import type { Env } from "../../src/worker/env";
 import { makeTestEnv, type TestEnv } from "../harness";
 
@@ -15,7 +16,7 @@ export async function createTestEnv(): Promise<TestEnv> {
     configPath: "test/node/wrangler.jsonc",
     persist: false,
   });
-  for (const sql of [initSql, costSql, uploadSql, tokensSql, imageCopiesSql]) {
+  for (const sql of [initSql, costSql, uploadSql, tokensSql, imageCopiesSql, ciProvenanceSql]) {
     for (const statement of unstable_splitSqlQuery(sql)) await proxy.env.DB.prepare(statement).run();
   }
   return makeTestEnv(proxy.env, { dispose: () => proxy.dispose() });

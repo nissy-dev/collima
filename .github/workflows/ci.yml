@@ -37,12 +37,17 @@ jobs:
 
   vrt:
     name: Visual tests of the review UI
+    if: >-
+      github.repository == 'nissy-dev/collima' &&
+      (github.event_name == 'push' ||
+      github.event.pull_request.head.repo.full_name == 'nissy-dev/collima')
     runs-on: ubuntu-latest
     concurrency:
       group: ${{ github.ref == 'refs/heads/main' && 'collima-demo-main-writer' || github.ref }}
       cancel-in-progress: false
     permissions:
       contents: read
+      id-token: write # Bind the Storybook upload to this GitHub Actions run.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
