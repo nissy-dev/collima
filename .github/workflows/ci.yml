@@ -38,7 +38,6 @@ jobs:
   vrt:
     name: Visual tests of the review UI
     runs-on: ubuntu-latest
-    if: ${{ vars.VRT_URL != '' }}
     permissions:
       contents: read
     steps:
@@ -56,7 +55,7 @@ jobs:
       - run: pnpm build-storybook
       - uses: ./ # zizmor: ignore[self-repository]
         with:
-          url: ${{ vars.VRT_URL }}
-          token: ${{ secrets.VRT_TOKEN }}
+          url: https://collima-demo.nissy-dev.workers.dev/
+          token: ${{ secrets.DEMO_VRT_TOKEN }}
           storybook-dir: storybook-static
           viewports: "375,1280"
