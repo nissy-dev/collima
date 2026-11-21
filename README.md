@@ -3,10 +3,12 @@
 A review site for Storybook visual regression tests that runs entirely in your own Cloudflare account.
 CI uploads a built Storybook; the service takes the screenshots, compares them with a baseline, and lets you review and accept the differences in the browser.
 
+**Public demo:** https://collima-demo.nissy-dev.workers.dev/
+
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/nissy-dev/collima)
 
 > [!WARNING]
-> This is an early implementation that has not run on Cloudflare yet. See [Current state](#current-state).
+> This is an early implementation. See [Current state](#current-state).
 
 ## What it does
 
