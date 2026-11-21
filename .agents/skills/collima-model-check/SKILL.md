@@ -1,6 +1,6 @@
 ---
 
-name: vrt-model-check
+name: collima-model-check
 description: Writes and maintains the TypeScript state models in spec/ (a TLA+-style explicit-state model checker), their invariants, and the replay of the model against the real Worker in test/state-map.test.ts. Use when a change touches build states, the capture workflow, finalize, superseding, review or retention, or when a race or retry bug is suspected.
 ---
 

@@ -1,7 +1,7 @@
 ---
 
-name: vrt-review
-description: Final adversarial review of a collima diff - correctness, consistency with design docs and ADRs, test strength, complexity and comments - keeping only findings a run proves. Use after vrt-verify and vrt-security-review, before opening or updating a pull request.
+name: collima-review
+description: Final adversarial review of a collima diff - correctness, consistency with design docs and ADRs, test strength, complexity and comments - keeping only findings a run proves. Use after collima-verify and collima-security-review, before opening or updating a pull request.
 ---
 
 # Review

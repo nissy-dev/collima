@@ -108,7 +108,7 @@ describe("agent skills", () => {
     (_name, skill) => {
       const files = pathsIn(skill.text).filter((path) => path.includes("/") && !/[<*]/.test(path));
       expect(files.filter((path) => !existsSync(new URL(path, ROOT)))).toEqual([]);
-      const named = [...skill.text.matchAll(/`(vrt-[a-z-]+)`/g)].map((m) => m[1]);
+      const named = [...skill.text.matchAll(/`((?:collima|vrt)-[a-z-]+)`/g)].map((m) => m[1]);
       expect(named.filter((other) => !skills.some((s) => s.name === other))).toEqual([]);
       const run = [...skill.text.matchAll(/\bpnpm ([a-z][\w-]*(?::[\w-]+)*)/g)].map((m) => m[1]);
       const builtins = ["exec", "view", "audit", "install", "wrangler", "add"];
@@ -118,7 +118,7 @@ describe("agent skills", () => {
 
   it("are reachable from Claude Code and Cursor", () => {
     for (const dir of [".claude/skills", ".cursor/skills"]) {
-      expect(existsSync(new URL(`${dir}/vrt-develop/SKILL.md`, ROOT)), dir).toBe(true);
+      expect(existsSync(new URL(`${dir}/collima-develop/SKILL.md`, ROOT)), dir).toBe(true);
     }
   });
 });

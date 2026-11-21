@@ -1,6 +1,6 @@
 ---
 
-name: vrt-verify
+name: collima-verify
 description: Proves a collima change works - first with every deterministic check (pnpm verify: Biome, comments, actionlint/zizmor, cccc complexity, types, tests, models, build, audit), then by driving the running app locally and capturing evidence. Use before calling a change done.
 ---
 
@@ -22,7 +22,7 @@ Then confirm the change is covered, not just passing:
 
 - New route or MCP tool: its row is in `spec/features.ts`, and `test/features.test.ts` lists a
   "refuses ..." case for every caller not allowed.
-- New state or step: the model changed and `test/state-map.test.ts` replays it (`vrt-model-check`).
+- New state or step: the model changed and `test/state-map.test.ts` replays it (`collima-model-check`).
 - Each path under "Verification" in the design doc exists and fails if the feature is removed. Try
   it: revert the core line, run the test, see it fail, restore.
 

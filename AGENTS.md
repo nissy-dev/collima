@@ -5,11 +5,11 @@ Decisions are recorded in `docs/` (design docs and ADRs, see `docs/README.md`).
 
 ## Workflow
 
-Start every non-trivial change with the `vrt-develop` skill (`.agents/skills/`, also visible as
+Start every non-trivial change with the `collima-develop` skill (`.agents/skills/`, also visible as
 `.claude/skills` and `.cursor/skills`). It runs the phases in order: decide the spec
-(`vrt-decide-spec`), decide the architecture (`vrt-decide-architecture`), implement
-(`vrt-implement`), verify (`vrt-verify`, `vrt-model-check`), and review (`vrt-security-review`,
-`vrt-review`).
+(`collima-decide-spec`), decide the architecture (`collima-decide-architecture`), implement
+(`collima-implement`), verify (`collima-verify`, `collima-model-check`), and review
+(`collima-security-review`, `collima-review`).
 
 Prefer a check to a sentence: when a rule can be enforced by a type, a lint, a test, a model in
 `spec/` or a row in `spec/features.ts`, enforce it there instead of writing it down here.

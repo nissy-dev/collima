@@ -29,4 +29,4 @@ record costs time up front; small changes inside an existing decision need none.
 
 - `test/node/docs.test.mjs` — every record has the required sections, is in the index and names
   only files that exist
-- `.agents/skills/vrt-decide-spec/SKILL.md` and `.agents/skills/vrt-decide-architecture/SKILL.md` — how agents write them
+- `.agents/skills/collima-decide-spec/SKILL.md` and `.agents/skills/collima-decide-architecture/SKILL.md` — how agents write them

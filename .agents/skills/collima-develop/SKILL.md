@@ -1,7 +1,7 @@
 ---
 
-name: vrt-develop
-description: Entry point for any non-trivial change to collima (feature, bug fix, refactor). Runs the phases in order - decide the spec, decide the architecture, implement, verify, review - and routes to the vrt-* skill for each. Use at the start of a task in this repository.
+name: collima-develop
+description: Entry point for any non-trivial change to collima (feature, bug fix, refactor). Runs the phases in order - decide the spec, decide the architecture, implement, verify, review - and routes to the collima-* skill for each. Use at the start of a task in this repository.
 ---
 
 # Develop a change in collima
@@ -9,14 +9,14 @@ description: Entry point for any non-trivial change to collima (feature, bug fix
 Open a todo list with these phases, copied verbatim, and work through them in order. Skip a phase
 only when its "skip when" applies, and say so in the final report.
 
-1. **Decide the spec** — `vrt-decide-spec`. Skip when the change adds no feature, route, state or
+1. **Decide the spec** — `collima-decide-spec`. Skip when the change adds no feature, route, state or
    limit (a pure refactor or a bug fix inside existing behaviour).
-2. **Decide the architecture** — `vrt-decide-architecture`. Skip when the change stays inside an
+2. **Decide the architecture** — `collima-decide-architecture`. Skip when the change stays inside an
    existing ADR and crosses no module boundary.
-3. **Implement** — `vrt-implement`.
-4. **Verify** — `vrt-verify`, and `vrt-model-check` when the change touches build states, the
+3. **Implement** — `collima-implement`.
+4. **Verify** — `collima-verify`, and `collima-model-check` when the change touches build states, the
    pipeline, finalize, review or retention.
-5. **Review** — `vrt-security-review`, then `vrt-review`. Never skipped.
+5. **Review** — `collima-security-review`, then `collima-review`. Never skipped.
 
 ## Bug fixes
 

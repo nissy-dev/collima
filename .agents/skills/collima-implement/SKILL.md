@@ -1,6 +1,6 @@
 ---
 
-name: vrt-implement
+name: collima-implement
 description: Implements a collima change against its design doc and ADR sketch, test first, within the repository's lint, complexity and comment rules. Use when writing or changing code in this repository.
 ---
 

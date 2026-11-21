@@ -1,6 +1,6 @@
 ---
 
-name: vrt-decide-spec
+name: collima-decide-spec
 description: Decides what to build in collima and records it as a design doc in docs/design, with the feature map (spec/features.ts) and state models (spec/) updated first. Use when a change adds or changes a feature, route, MCP tool, build state or limit.
 ---
 
@@ -17,7 +17,7 @@ the Worker to.
    (`public`, `link` or the exact callers), and the model step it performs. A new route without a
    row fails `test/features.test.ts`, so do this before the route exists.
 3. **States.** If the change adds a state, a step or an actor's action, change the model in `spec/`
-   now and add the invariants it must keep (`vrt-model-check`). Run
+   now and add the invariants it must keep (`collima-model-check`). Run
    `pnpm exec vitest run --project node spec` and read the shortest trace of any violation: it is a
    design bug, found before any code exists.
 4. **Design doc.** Copy `docs/design/0000-template.md` to the next number and fill every section.

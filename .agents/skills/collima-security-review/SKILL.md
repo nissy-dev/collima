@@ -1,6 +1,6 @@
 ---
 
-name: vrt-security-review
+name: collima-security-review
 description: Security review of a collima change - authentication and authorization of every route and MCP tool, token handling, untrusted Storybook content, SQL and R2 key input, spending limits and dependencies - with each finding proven by a test or a command. Use on every change before it is reported done.
 ---
 
