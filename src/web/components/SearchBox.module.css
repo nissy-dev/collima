@@ -6,17 +6,12 @@
   margin: 20px 0 10px;
 }
 
-.search,
-.toolbar select {
-  font: inherit;
-  color: var(--ink);
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 6px 10px;
+.search {
+  flex: 1 1 18rem;
+  min-width: 0;
 }
 
-.search {
-  flex: 1;
-  min-width: 0;
+.toolbar select {
+  flex: 0 0 auto;
+  width: auto;
 }

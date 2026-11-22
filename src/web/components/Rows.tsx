@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link } from "wouter";
 import styles from "./Rows.module.css";
 
@@ -31,5 +32,10 @@ export function RowMain({ title, detail }: { title: React.ReactNode; detail?: Re
 }
 
 export function Thumb({ src }: { src: string | null }) {
-  return <span className={styles.thumb}>{src && <img src={src} alt="" loading="lazy" />}</span>;
+  const [failed, setFailed] = useState<string | null>(null);
+  return (
+    <span className={styles.thumb}>
+      {src && src !== failed && <img src={src} alt="" loading="lazy" onError={() => setFailed(src)} />}
+    </span>
+  );
 }

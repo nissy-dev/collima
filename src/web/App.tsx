@@ -3,7 +3,7 @@ import styles from "./App.module.css";
 import { api, type Me, useResource } from "./api";
 import { Button } from "./components/Button";
 import { Page } from "./components/Page";
-import { Muted } from "./components/Text";
+import { Lede, Muted } from "./components/Text";
 import { UpdateNote } from "./components/UpdateNote";
 import { BuildPage } from "./pages/BuildPage";
 import { LoginPage } from "./pages/LoginPage";
@@ -15,7 +15,9 @@ function NotFound({ homeLabel }: { homeLabel: string }) {
   return (
     <Page>
       <h1>Page not found</h1>
-      <Link href="/">Go to {homeLabel}</Link>
+      <Lede>
+        <Link href="/">Go to {homeLabel}</Link>
+      </Lede>
     </Page>
   );
 }
@@ -25,7 +27,7 @@ function DemoApp({ projectId }: { projectId: string }) {
     <>
       <header className={styles.topbar}>
         <Link href="/" className={styles.brand}>
-          Visual tests
+          collima
         </Link>
         <span className={styles.spacer} />
         <Muted>Public demo</Muted>
@@ -64,7 +66,7 @@ export function App() {
     <>
       <header className={styles.topbar}>
         <Link href="/" className={styles.brand}>
-          Visual tests
+          collima
         </Link>
         <span className={styles.spacer} />
         <Link href="/tokens">MCP tokens</Link>

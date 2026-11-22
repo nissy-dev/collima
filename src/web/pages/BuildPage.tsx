@@ -150,16 +150,9 @@ function BuildNotes({ data, actionError }: { data: BuildDetail; actionError: str
   );
 }
 
-export function BuildPage({ id, readOnly = false }: { id: string; readOnly?: boolean }) {
-  const { data, error, reload } = useResource<BuildDetail>(buildPath(id, readOnly), (d) =>
-    inProgress(d.build.status),
-  );
+function useSnapshotFilter(snapshots: Snapshot[]) {
   const [filter, setFilter] = useState<Filter | null>(null);
   const [search, setSearch] = useSearchParam("q");
-  const [openId, setOpenId] = useState<number | null>(null);
-  const { review, actionError } = useReview(id, reload);
-
-  const snapshots = data?.snapshots ?? [];
   const found = useMemo(() => snapshots.filter((s) => matchesSnapshot(s, search)), [snapshots, search]);
   const tabs = useMemo(
     () =>
@@ -174,6 +167,40 @@ export function BuildPage({ id, readOnly = false }: { id: string; readOnly?: boo
     () => (active ? groupByTitle(found.filter(active.match)).flatMap((g) => g.snapshots) : []),
     [found, active],
   );
+  return {
+    search,
+    setSearch,
+    nothingFound: Boolean(search) && found.length === 0,
+    tabs,
+    active,
+    setFilter,
+    visible,
+  };
+}
+
+function SnapshotFilters({ filter }: { filter: ReturnType<typeof useSnapshotFilter> }) {
+  return (
+    <>
+      {(filter.tabs.length > 0 || filter.search) && (
+        <Toolbar>
+          <SearchBox label="Search stories" value={filter.search} onChange={filter.setSearch} />
+        </Toolbar>
+      )}
+      {filter.nothingFound && <Lede>No story matches this search.</Lede>}
+      <Tabs tabs={filter.tabs} active={filter.active?.key} onSelect={filter.setFilter} />
+    </>
+  );
+}
+
+export function BuildPage({ id, readOnly = false }: { id: string; readOnly?: boolean }) {
+  const { data, error, reload } = useResource<BuildDetail>(buildPath(id, readOnly), (d) =>
+    inProgress(d.build.status),
+  );
+  const [openId, setOpenId] = useState<number | null>(null);
+  const { review, actionError } = useReview(id, reload);
+  const snapshots = data?.snapshots ?? [];
+  const filter = useSnapshotFilter(snapshots);
+  const { visible } = filter;
 
   if (error) {
     return (
@@ -197,14 +224,7 @@ export function BuildPage({ id, readOnly = false }: { id: string; readOnly?: boo
       <BuildHead data={data} readOnly={readOnly} reviewable={reviewable} review={review} />
       <BuildNotes data={data} actionError={actionError} />
 
-      {snapshots.length > 0 && (
-        <Toolbar>
-          <SearchBox label="Search stories" value={search} onChange={setSearch} />
-        </Toolbar>
-      )}
-      {search && found.length === 0 && <Lede>No story matches this search.</Lede>}
-
-      <Tabs tabs={tabs} active={active?.key} onSelect={setFilter} />
+      <SnapshotFilters filter={filter} />
 
       <SnapshotList snapshots={visible} thumbUrl={thumbUrl} onOpen={(s) => setOpenId(s.id)} />
 

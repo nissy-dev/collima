@@ -3,3 +3,70 @@
   justify-content: center;
   margin: 16px 0;
 }
+
+.build {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 3em minmax(0, 1fr) 10em 8.5em 7.5em;
+  grid-template-areas: "number main count time status";
+  align-items: center;
+  column-gap: 16px;
+}
+
+.number {
+  grid-area: number;
+}
+
+.main {
+  grid-area: main;
+  min-width: 0;
+}
+
+.count {
+  grid-area: count;
+  justify-self: end;
+  white-space: nowrap;
+}
+
+.time {
+  grid-area: time;
+  justify-self: end;
+  white-space: nowrap;
+}
+
+.status {
+  grid-area: status;
+  justify-self: end;
+}
+
+.meta {
+  display: contents;
+}
+
+@media (max-width: 720px) {
+  .build {
+    grid-template-columns: 2.5em minmax(0, 1fr);
+    grid-template-areas:
+      "number main"
+      ". meta";
+    column-gap: 12px;
+    row-gap: 4px;
+  }
+
+  .number {
+    align-self: start;
+  }
+
+  .meta {
+    grid-area: meta;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+  }
+
+  .status {
+    order: -1;
+  }
+}

@@ -31,7 +31,7 @@ export function LoginPage({ me, onDone }: { me: Me; onDone: () => void }) {
   return (
     <main className={styles.login}>
       <UpdateNote available={me.updateAvailable} compact />
-      <h1>Visual tests</h1>
+      <h1>collima</h1>
       <Muted as="p">Sign in to review screenshots.</Muted>
       {error && <ErrorNote>{error}</ErrorNote>}
       {me.auth.github && (

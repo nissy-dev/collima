@@ -81,6 +81,7 @@ export function TokensPage() {
       />
       {created && <McpSnippet token={created} origin={location.origin} />}
 
+      {data.tokens.length === 0 && <Muted as="p">No MCP tokens yet.</Muted>}
       {data.tokens.length > 0 && (
         <ul className={styles.tokens}>
           {data.tokens.map((token) => (

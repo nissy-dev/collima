@@ -87,7 +87,7 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npm run build-storybook
-      - uses: nissy-dev/collima@main
+      - uses: <your-org>/collima@main
         with:
           url: https://collima.<your-subdomain>.workers.dev
           token: ${{ secrets.VRT_TOKEN }}

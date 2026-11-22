@@ -95,10 +95,10 @@ export function ProjectsPage() {
               <RowMain title={p.name} detail={p.repo} />
               <Muted>
                 {p.buildCount && p.lastBuildAt
-                  ? `${p.buildCount} builds, last ${timeAgo(p.lastBuildAt)}`
+                  ? `${p.buildCount} ${p.buildCount === 1 ? "build" : "builds"}, last ${timeAgo(p.lastBuildAt)}`
                   : "No builds yet"}
               </Muted>
-              {p.lastStatus && <StatusChip status={p.lastStatus} />}
+              <span className={styles.status}>{p.lastStatus && <StatusChip status={p.lastStatus} />}</span>
             </Row>
           ))}
         </Rows>

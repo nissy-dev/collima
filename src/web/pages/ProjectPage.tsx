@@ -85,11 +85,7 @@ function BuildFilters(props: {
 }) {
   return (
     <Toolbar>
-      <SearchBox
-        label="Search branch, pull request, commit or message"
-        value={props.text}
-        onChange={props.onText}
-      />
+      <SearchBox label="Search branch, PR, commit or message" value={props.text} onChange={props.onText} />
       <select
         aria-label="Status"
         value={props.status}
@@ -106,19 +102,36 @@ function BuildFilters(props: {
   );
 }
 
+function snapshotSummary(b: Build): string {
+  if (b.changes) return `${b.changes} of ${b.total} changed`;
+  return b.total ? `${b.total} snapshots` : "";
+}
+
 function BuildRow({ build: b }: { build: Build }) {
   return (
     <Row href={`/builds/${b.id}`}>
-      <Muted numeric>#{b.number}</Muted>
-      <RowMain
-        title={b.message?.split("\n")[0] || b.branch}
-        detail={`${b.branch} at ${b.commit.slice(0, 7)}${b.pr ? `, pull request #${b.pr}` : ""}`}
-      />
-      <Muted numeric>
-        {b.changes ? `${b.changes} of ${b.total} changed` : b.total ? `${b.total} snapshots` : ""}
-      </Muted>
-      <Muted>{timeAgo(b.createdAt)}</Muted>
-      <StatusChip status={b.status} />
+      <span className={styles.build}>
+        <span className={styles.number}>
+          <Muted numeric>#{b.number}</Muted>
+        </span>
+        <span className={styles.main}>
+          <RowMain
+            title={b.message?.split("\n")[0] || b.branch}
+            detail={`${b.branch} at ${b.commit.slice(0, 7)}${b.pr ? `, pull request #${b.pr}` : ""}`}
+          />
+        </span>
+        <span className={styles.meta}>
+          <span className={styles.count}>
+            <Muted numeric>{snapshotSummary(b)}</Muted>
+          </span>
+          <span className={styles.time}>
+            <Muted>{timeAgo(b.createdAt)}</Muted>
+          </span>
+          <span className={styles.status}>
+            <StatusChip status={b.status} />
+          </span>
+        </span>
+      </span>
     </Row>
   );
 }
