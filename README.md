@@ -9,9 +9,6 @@ https://github.com/user-attachments/assets/c4ee111a-e0d4-4a2a-bf8c-5480d4986cc8
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/nissy-dev/collima)
 
-> [!WARNING]
-> This is an early implementation. See [Current state](#current-state).
-
 ## What it does
 
 - Captures every story of an uploaded Storybook build with Cloudflare Browser Rendering
@@ -154,18 +151,6 @@ VRT_URL=http://localhost:5173 VRT_TOKEN=vrt_... pnpm vrt   # build the Storybook
 ```
 
 CI (`.github/workflows/ci.yml`) does the same against a deployed collima once the repository variable `VRT_URL` and the secret `VRT_TOKEN` are set.
-
-## Current state
-
-Locally (`pnpm dev`), with this repository's own Storybook, the following has been checked by hand: upload → capture → compare → review → accept, Storybook hosting, reuse of identical builds, and deletion after the retention period. Not checked yet:
-
-- Browser Rendering on Cloudflare: that it works, how fast it is, and what it really costs. The cost table is an estimate.
-- Deploying with the Deploy to Cloudflare button, including the D1 migrations.
-- `pnpm e2e` against Cloudflare: the script and the workflow are written and checked by the automated tests, but have not yet been run against a real account.
-- The template update notice against the live repository. The tests use a stand-in, and the notice stays hidden while this repository is private.
-- GitHub reporting, GitHub sign-in, Cloudflare Access, the daily browser budget, the concurrent browser limit and the stopping of outdated builds are covered by the automated tests only, not against the real services.
-- The MCP endpoint is covered by the automated tests only; it has not been connected to an MCP client.
-- A hosted Storybook is served with the CSP `sandbox` directive, so `localStorage` and similar APIs are not available in it. The Storybook 10 UI works, but addons or stories that depend on `localStorage` may not.
 
 ## License
 
