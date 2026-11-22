@@ -24,7 +24,9 @@ export interface DiffResult {
 }
 
 export async function diffPng(baselineBytes: Uint8Array, currentBytes: Uint8Array): Promise<DiffResult> {
-  const [a, b] = await Promise.all([decodePng(baselineBytes), decodePng(currentBytes)]);
+  // One at a time: a tall screenshot's decode buffers are a large share of the Worker's 128 MB.
+  const a = await decodePng(baselineBytes);
+  const b = await decodePng(currentBytes);
   const width = Math.max(a.width, b.width);
   const height = Math.max(a.height, b.height);
   const out = new Uint8Array(width * height * 4);
