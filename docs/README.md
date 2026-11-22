@@ -22,6 +22,7 @@ new record and set the old one's status to `Superseded by NNNN`.
 - [0003. Publish one project as a read-only demo](design/0003-public-demo.md)
 - [0004. Keep MCP tokens read-only](design/0004-read-only-mcp-tokens.md)
 - [0005. Require trusted CI provenance for automatic decisions](design/0005-authenticated-ci-provenance.md)
+- [0006. Find builds and snapshots in long lists](design/0006-find-builds-and-snapshots.md)
 
 ## ADRs
 
@@ -38,3 +39,4 @@ new record and set the old one's status to `Superseded by NNNN`.
 - [0011. Bound browser sessions capture untrusted stories in retryable batches](adr/0011-bound-browser-sessions.md)
 - [0012. MCP tokens can read results but cannot review them](adr/0012-read-only-mcp.md)
 - [0013. Bind automatic decisions to GitHub Actions provenance](adr/0013-trusted-ci-provenance.md)
+- [0014. Search builds on the server and snapshots in the browser](adr/0014-search-builds-on-server-snapshots-in-browser.md)

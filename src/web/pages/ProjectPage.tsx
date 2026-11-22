@@ -1,10 +1,13 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   api,
   type Build,
+  type BuildFilter,
+  type BuildPage,
   inProgress,
   type Project,
   projectPath,
+  STATUS_LABEL,
   storybookPath,
   timeAgo,
   useResource,
@@ -14,34 +17,33 @@ import { StatusChip } from "../components/Chip";
 import { ErrorNote } from "../components/ErrorNote";
 import { Crumbs, Page, PageHead } from "../components/Page";
 import { Row, RowMain, Rows } from "../components/Rows";
+import { SearchBox, Toolbar } from "../components/SearchBox";
 import { SetupSnippet } from "../components/SetupSnippet";
 import { Lede, Muted } from "../components/Text";
+import { useDebounced, useSearchParam } from "../url";
+import styles from "./ProjectPage.module.css";
 
-export function ProjectPage({ id, readOnly = false }: { id: string; readOnly?: boolean }) {
-  const { data, error } = useResource<{ project: Project; builds: Build[] }>(projectPath(id, readOnly), (d) =>
-    d.builds.some((b) => inProgress(b.status)),
-  );
+const SEARCH_DELAY_MS = 300;
+
+function ProjectHead({
+  project,
+  readOnly,
+  hasBuilds,
+}: {
+  project: Project;
+  readOnly: boolean;
+  hasBuilds: boolean;
+}) {
   const [token, setToken] = useState<string | null>(null);
-  if (error) {
-    return (
-      <Page>
-        <ErrorNote>{error.message}</ErrorNote>
-      </Page>
-    );
-  }
-  if (!data) return null;
-  const { project, builds } = data;
-
   const replaceToken = async () => {
     if (!confirm("Replace the upload token? CI keeps failing until you update the VRT_TOKEN secret.")) return;
-    const res = await api<{ token: string }>(`/api/projects/${id}/token`, {
+    const res = await api<{ token: string }>(`/api/projects/${project.id}/token`, {
       method: "POST",
     });
     setToken(res.token);
   };
-
   return (
-    <Page>
+    <>
       <Crumbs items={[{ href: "/", label: readOnly ? "Demo" : "Projects" }]} />
       <PageHead
         title={project.name}
@@ -52,8 +54,8 @@ export function ProjectPage({ id, readOnly = false }: { id: string; readOnly?: b
         }
         actions={
           <>
-            {builds.length > 0 && (
-              <ButtonLink href={storybookPath(id, readOnly)} target="_blank" rel="noreferrer">
+            {hasBuilds && (
+              <ButtonLink href={storybookPath(project.id, readOnly)} target="_blank" rel="noreferrer">
                 Open latest Storybook
               </ButtonLink>
             )}
@@ -62,28 +64,146 @@ export function ProjectPage({ id, readOnly = false }: { id: string; readOnly?: b
         }
       />
       {!readOnly && token && <SetupSnippet token={token} origin={location.origin} />}
+    </>
+  );
+}
 
+function useBuildFilter(): [BuildFilter, string, (text: string) => void, (status: string) => void] {
+  const [q, setQ] = useSearchParam("q");
+  const [status, setStatus] = useSearchParam("status");
+  const [text, setText] = useState(q);
+  const settled = useDebounced(text, SEARCH_DELAY_MS);
+  useEffect(() => setQ(settled.trim()), [settled, setQ]);
+  return [{ q, status }, text, setText, setStatus];
+}
+
+function BuildFilters(props: {
+  text: string;
+  status: string;
+  onText: (text: string) => void;
+  onStatus: (status: string) => void;
+}) {
+  return (
+    <Toolbar>
+      <SearchBox
+        label="Search branch, pull request, commit or message"
+        value={props.text}
+        onChange={props.onText}
+      />
+      <select
+        aria-label="Status"
+        value={props.status}
+        onChange={(event) => props.onStatus(event.target.value)}
+      >
+        <option value="">Any status</option>
+        {Object.entries(STATUS_LABEL).map(([value, label]) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </select>
+    </Toolbar>
+  );
+}
+
+function BuildRow({ build: b }: { build: Build }) {
+  return (
+    <Row href={`/builds/${b.id}`}>
+      <Muted numeric>#{b.number}</Muted>
+      <RowMain
+        title={b.message?.split("\n")[0] || b.branch}
+        detail={`${b.branch} at ${b.commit.slice(0, 7)}${b.pr ? `, pull request #${b.pr}` : ""}`}
+      />
+      <Muted numeric>
+        {b.changes ? `${b.changes} of ${b.total} changed` : b.total ? `${b.total} snapshots` : ""}
+      </Muted>
+      <Muted>{timeAgo(b.createdAt)}</Muted>
+      <StatusChip status={b.status} />
+    </Row>
+  );
+}
+
+interface LoadedPages {
+  path: string;
+  builds: Build[];
+  next: number | null;
+}
+
+function useLaterPages(
+  id: string,
+  readOnly: boolean,
+  filter: BuildFilter,
+  path: string,
+  first: BuildPage | null,
+) {
+  const [later, setLater] = useState<LoadedPages | null>(null);
+  const [loading, setLoading] = useState(false);
+  const current = later?.path === path ? later : null;
+  const next = current ? current.next : (first?.next ?? null);
+  const loadMore = async () => {
+    if (next === null) return;
+    setLoading(true);
+    try {
+      const page = await api<BuildPage>(projectPath(id, readOnly, { ...filter, before: next }));
+      setLater({ path, builds: [...(current?.builds ?? []), ...page.builds], next: page.next });
+    } finally {
+      setLoading(false);
+    }
+  };
+  return { builds: current?.builds ?? [], next, loading, loadMore };
+}
+
+function EmptyBuilds({ filtered }: { filtered: boolean }) {
+  if (filtered) return <Lede>No build matches this search.</Lede>;
+  return (
+    <Lede>No builds yet. Builds appear here when your CI uploads a Storybook with this project's token.</Lede>
+  );
+}
+
+export function ProjectPage({ id, readOnly = false }: { id: string; readOnly?: boolean }) {
+  const [filter, text, setText, setStatus] = useBuildFilter();
+  const path = projectPath(id, readOnly, filter);
+  const showsLaterPages = useRef(false);
+  const { data, error } = useResource<BuildPage>(
+    path,
+    (d) => !showsLaterPages.current && d.builds.some((b) => inProgress(b.status)),
+    { keepPrevious: true },
+  );
+  const later = useLaterPages(id, readOnly, filter, path, data);
+  showsLaterPages.current = later.builds.length > 0;
+
+  if (error) {
+    return (
+      <Page>
+        <ErrorNote>{error.message}</ErrorNote>
+      </Page>
+    );
+  }
+  if (!data) return null;
+  const builds = [...data.builds, ...later.builds];
+  const filtered = Boolean(filter.q || filter.status);
+
+  return (
+    <Page>
+      <ProjectHead project={data.project} readOnly={readOnly} hasBuilds={builds.length > 0 || filtered} />
+      {(builds.length > 0 || filtered) && (
+        <BuildFilters text={text} status={filter.status ?? ""} onText={setText} onStatus={setStatus} />
+      )}
       {builds.length === 0 ? (
-        <Lede>
-          No builds yet. Builds appear here when your CI uploads a Storybook with this project's token.
-        </Lede>
+        <EmptyBuilds filtered={filtered} />
       ) : (
         <Rows>
           {builds.map((b) => (
-            <Row key={b.id} href={`/builds/${b.id}`}>
-              <Muted numeric>#{b.number}</Muted>
-              <RowMain
-                title={b.message?.split("\n")[0] || b.branch}
-                detail={`${b.branch} at ${b.commit.slice(0, 7)}${b.pr ? `, pull request #${b.pr}` : ""}`}
-              />
-              <Muted numeric>
-                {b.changes ? `${b.changes} of ${b.total} changed` : b.total ? `${b.total} snapshots` : ""}
-              </Muted>
-              <Muted>{timeAgo(b.createdAt)}</Muted>
-              <StatusChip status={b.status} />
-            </Row>
+            <BuildRow key={b.id} build={b} />
           ))}
         </Rows>
+      )}
+      {later.next !== null && (
+        <div className={styles.more}>
+          <Button onClick={later.loadMore} disabled={later.loading}>
+            {later.loading ? "Loading…" : "Show older builds"}
+          </Button>
+        </div>
       )}
     </Page>
   );

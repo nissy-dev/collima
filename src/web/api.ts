@@ -99,8 +99,26 @@ export interface BuildDetail {
   snapshots: Snapshot[];
 }
 
-export const projectPath = (projectId: string, demo: boolean) =>
-  demo ? "/api/demo" : `/api/projects/${projectId}`;
+export interface BuildFilter {
+  q?: string;
+  status?: string;
+  before?: number;
+}
+
+export function projectPath(projectId: string, demo: boolean, filter: BuildFilter = {}): string {
+  const params = new URLSearchParams();
+  if (filter.q) params.set("q", filter.q);
+  if (filter.status) params.set("status", filter.status);
+  if (filter.before) params.set("before", String(filter.before));
+  const query = params.size ? `?${params}` : "";
+  return `${demo ? "/api/demo" : `/api/projects/${encodeURIComponent(projectId)}`}${query}`;
+}
+
+export interface BuildPage {
+  project: Project;
+  builds: Build[];
+  next: number | null;
+}
 
 export const buildPath = (buildId: string, demo: boolean) =>
   demo ? `/api/demo/builds/${buildId}` : `/api/builds/${buildId}`;
@@ -131,19 +149,27 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
   return data as T;
 }
 
-export function useResource<T>(path: string, shouldPoll?: (data: T) => boolean, pollMs = 2500) {
+export function useResource<T>(
+  path: string,
+  shouldPoll?: (data: T) => boolean,
+  { pollMs = 2500, keepPrevious = false }: { pollMs?: number; keepPrevious?: boolean } = {},
+) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const pollRef = useRef(shouldPoll);
   pollRef.current = shouldPoll;
+  const currentPath = useRef(path);
+  currentPath.current = path;
 
   const reload = useCallback(async () => {
     try {
       const next = await api<T>(path);
+      if (currentPath.current !== path) return null;
       setData(next);
       setError(null);
       return next;
     } catch (err) {
+      if (currentPath.current !== path) return null;
       setError(err instanceof ApiError ? err : new ApiError(0, String(err)));
       return null;
     }
@@ -152,7 +178,7 @@ export function useResource<T>(path: string, shouldPoll?: (data: T) => boolean, 
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
-    setData(null);
+    if (!keepPrevious) setData(null);
     const tick = async () => {
       const next = await reload();
       if (!cancelled && next && pollRef.current?.(next)) timer = setTimeout(tick, pollMs);
@@ -162,7 +188,7 @@ export function useResource<T>(path: string, shouldPoll?: (data: T) => boolean, 
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [reload, pollMs]);
+  }, [reload, pollMs, keepPrevious]);
 
   return { data, error, reload, setData };
 }

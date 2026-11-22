@@ -9,6 +9,7 @@ import {
   logout,
   resolveIdentity,
 } from "./auth";
+import { type BuildPage, listBuilds, parseBuildQuery } from "./build-list";
 import { ciProvenanceAudience, verifyCiProvenance } from "./ci-provenance";
 import { demoAvailability, latestDemoBuildId, readDemoBuild, readDemoImage, readDemoProject } from "./demo";
 import type { ApiTokenRow, BuildRow, Env, ProjectRow, SnapshotRow } from "./env";
@@ -499,17 +500,23 @@ function publicSnapshot(s: SnapshotRow) {
   };
 }
 
-app.get("/api/demo", async (c) => {
-  const data = await readDemoProject(c.env);
-  if (!data) return c.json({ error: "Demo not found" }, 404);
-  return c.json({
-    project: publicProject(data.project),
-    builds: data.builds.map((build) => ({
+function publicBuildPage(page: BuildPage) {
+  return {
+    builds: page.builds.map((build) => ({
       ...publicBuild(build),
       total: build.total,
       changes: build.changes,
     })),
-  });
+    next: page.next,
+  };
+}
+
+app.get("/api/demo", async (c) => {
+  const parsed = parseBuildQuery(c.req.query());
+  if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+  const data = await readDemoProject(c.env, parsed.query);
+  if (!data) return c.json({ error: "Demo not found" }, 404);
+  return c.json({ project: publicProject(data.project), ...publicBuildPage(data) });
 });
 
 app.get("/api/demo/builds/:id", async (c) => {
@@ -621,26 +628,14 @@ api.post("/projects/:id/token", async (c) => {
 });
 
 api.get("/projects/:id", async (c) => {
+  const parsed = parseBuildQuery(c.req.query());
+  if (!parsed.ok) return c.json({ error: parsed.error }, 400);
   const project = await c.env.DB.prepare("SELECT * FROM projects WHERE id = ?")
     .bind(c.req.param("id"))
     .first<ProjectRow>();
   if (!project) return c.json({ error: "Project not found" }, 404);
-  const { results } = await c.env.DB.prepare(
-    `SELECT b.*,
-       (SELECT COUNT(*) FROM snapshots s WHERE s.build_id = b.id AND s.status != 'removed') AS total,
-       (SELECT COUNT(*) FROM snapshots s WHERE s.build_id = b.id AND s.status IN ('changed', 'new')) AS changes
-     FROM builds b WHERE b.project_id = ? ORDER BY b.number DESC LIMIT 100`,
-  )
-    .bind(project.id)
-    .all<BuildRow & { total: number; changes: number }>();
-  return c.json({
-    project: publicProject(project),
-    builds: results.map((b) => ({
-      ...publicBuild(b),
-      total: b.total,
-      changes: b.changes,
-    })),
-  });
+  const page = await listBuilds(c.env, project.id, parsed.query);
+  return c.json({ project: publicProject(project), ...publicBuildPage(page) });
 });
 
 api.get("/projects/:id/storybook", async (c) => {

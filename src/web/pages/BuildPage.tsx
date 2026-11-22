@@ -12,13 +12,16 @@ import {
   useResource,
 } from "../api";
 import { Button, ButtonLink } from "../components/Button";
-import { SnapshotChip, StatusChip } from "../components/Chip";
+import { StatusChip } from "../components/Chip";
 import { ErrorNote } from "../components/ErrorNote";
 import { Crumbs, Page, PageHead } from "../components/Page";
-import { Row, RowMain, Rows, Thumb } from "../components/Rows";
+import { SearchBox, Toolbar } from "../components/SearchBox";
+import { SnapshotList } from "../components/SnapshotList";
 import { Tabs } from "../components/Tabs";
 import { Lede, Muted } from "../components/Text";
 import { type Review, Viewer } from "../components/Viewer";
+import { groupByTitle, matchesSnapshot } from "../snapshot-search";
+import { useSearchParam } from "../url";
 import styles from "./BuildPage.module.css";
 
 type Filter = "review" | "changed" | "new" | "removed" | "error" | "unchanged";
@@ -152,20 +155,25 @@ export function BuildPage({ id, readOnly = false }: { id: string; readOnly?: boo
     inProgress(d.build.status),
   );
   const [filter, setFilter] = useState<Filter | null>(null);
+  const [search, setSearch] = useSearchParam("q");
   const [openId, setOpenId] = useState<number | null>(null);
   const { review, actionError } = useReview(id, reload);
 
   const snapshots = data?.snapshots ?? [];
+  const found = useMemo(() => snapshots.filter((s) => matchesSnapshot(s, search)), [snapshots, search]);
   const tabs = useMemo(
     () =>
       FILTERS.map((f) => ({
         ...f,
-        count: snapshots.filter(f.match).length,
+        count: found.filter(f.match).length,
       })).filter((f) => f.count > 0),
-    [snapshots],
+    [found],
   );
   const active = tabs.find((f) => f.key === filter) ?? tabs[0];
-  const visible = useMemo(() => (active ? snapshots.filter(active.match) : []), [snapshots, active]);
+  const visible = useMemo(
+    () => (active ? groupByTitle(found.filter(active.match)).flatMap((g) => g.snapshots) : []),
+    [found, active],
+  );
 
   if (error) {
     return (
@@ -189,18 +197,16 @@ export function BuildPage({ id, readOnly = false }: { id: string; readOnly?: boo
       <BuildHead data={data} readOnly={readOnly} reviewable={reviewable} review={review} />
       <BuildNotes data={data} actionError={actionError} />
 
+      {snapshots.length > 0 && (
+        <Toolbar>
+          <SearchBox label="Search stories" value={search} onChange={setSearch} />
+        </Toolbar>
+      )}
+      {search && found.length === 0 && <Lede>No story matches this search.</Lede>}
+
       <Tabs tabs={tabs} active={active?.key} onSelect={setFilter} />
 
-      <Rows>
-        {visible.map((s) => (
-          <Row key={s.id} onClick={() => setOpenId(s.id)}>
-            <Thumb src={thumbUrl(s)} />
-            <RowMain title={s.name} detail={s.title} />
-            <Muted numeric>{s.viewport}px</Muted>
-            <SnapshotChip snapshot={s} />
-          </Row>
-        ))}
-      </Rows>
+      <SnapshotList snapshots={visible} thumbUrl={thumbUrl} onOpen={(s) => setOpenId(s.id)} />
 
       {open && (
         <Viewer

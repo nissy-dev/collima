@@ -1,0 +1,22 @@
+.list {
+  position: relative;
+  box-sizing: content-box;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.item {
+  position: absolute;
+  left: 0;
+  right: 0;
+  box-sizing: border-box;
+}
+
+.item + .item {
+  border-top: 1px solid var(--line);
+}

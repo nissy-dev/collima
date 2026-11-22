@@ -1,3 +1,4 @@
+import { type BuildPage, type BuildQuery, listBuilds } from "./build-list";
 import type { BuildRow, Env, ProjectRow, SnapshotRow } from "./env";
 import { type ImageKind, keys } from "./storage";
 
@@ -5,9 +6,8 @@ const PROJECT_ID_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 export type DemoAvailability = { enabled: false } | { enabled: true; projectId: string };
 
-export interface DemoProject {
+export interface DemoProject extends BuildPage {
   project: ProjectRow;
-  builds: (BuildRow & { total: number; changes: number })[];
 }
 
 export interface DemoBuild {
@@ -22,22 +22,14 @@ export function demoAvailability(env: Env): DemoAvailability {
   return projectId && PROJECT_ID_RE.test(projectId) ? { enabled: true, projectId } : { enabled: false };
 }
 
-export async function readDemoProject(env: Env): Promise<DemoProject | null> {
+export async function readDemoProject(env: Env, query: BuildQuery): Promise<DemoProject | null> {
   const availability = demoAvailability(env);
   if (!availability.enabled) return null;
   const project = await env.DB.prepare("SELECT * FROM projects WHERE id = ?")
     .bind(availability.projectId)
     .first<ProjectRow>();
   if (!project) return null;
-  const { results } = await env.DB.prepare(
-    `SELECT b.*,
-       (SELECT COUNT(*) FROM snapshots s WHERE s.build_id = b.id AND s.status != 'removed') AS total,
-       (SELECT COUNT(*) FROM snapshots s WHERE s.build_id = b.id AND s.status IN ('changed', 'new')) AS changes
-     FROM builds b WHERE b.project_id = ? ORDER BY b.number DESC LIMIT 100`,
-  )
-    .bind(project.id)
-    .all<BuildRow & { total: number; changes: number }>();
-  return { project, builds: results };
+  return { project, ...(await listBuilds(env, project.id, query)) };
 }
 
 export async function readDemoBuild(env: Env, buildId: string): Promise<DemoBuild | null> {

@@ -40,7 +40,7 @@ export const FEATURES: Feature[] = [
     access: "public",
   },
   {
-    what: "See the public demo project and its builds",
+    what: "Search the builds of the public demo project, one page at a time",
     who: "Anyone",
     route: "GET /api/demo",
     access: "public",
@@ -108,7 +108,7 @@ export const FEATURES: Feature[] = [
   reviewer("List the projects", "GET /api/projects"),
   reviewer("Create a project and its upload token", "POST /api/projects"),
   reviewer("Replace the upload token of a project", "POST /api/projects/:id/token"),
-  reviewer("List the builds of a project", "GET /api/projects/:id"),
+  reviewer("Search the builds of a project, one page at a time", "GET /api/projects/:id"),
   reviewer("Open the latest Storybook of a branch", "GET /api/projects/:id/storybook"),
   reviewer("See a build and its snapshots", "GET /api/builds/:id"),
   reviewer("Accept, reject or undo", "POST /api/builds/:id/review", "review"),

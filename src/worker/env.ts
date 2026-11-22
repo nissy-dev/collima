@@ -36,15 +36,18 @@ export interface CaptureParams {
   buildId: string;
 }
 
-export type BuildStatus =
-  | "uploading"
-  | "capturing"
-  | "comparing"
-  | "passed"
-  | "pending"
-  | "accepted"
-  | "rejected"
-  | "failed";
+export const BUILD_STATUSES = [
+  "uploading",
+  "capturing",
+  "comparing",
+  "passed",
+  "pending",
+  "accepted",
+  "rejected",
+  "failed",
+] as const;
+
+export type BuildStatus = (typeof BUILD_STATUSES)[number];
 
 export type SnapshotStatus = "queued" | "captured" | "unchanged" | "changed" | "new" | "removed" | "error";
 

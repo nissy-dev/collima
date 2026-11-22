@@ -46,7 +46,7 @@ each one turns away every caller not named for it.
 | Who             | What                                                                                               | Route                                          | Lets in                                |
 | --------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------- | -------------------------------------- |
 | Anyone          | See who is signed in, how to sign in, whether a demo is public, and whether an update is available | `GET /api/me`                                  | anyone                                 |
-| Anyone          | See the public demo project and its builds                                                         | `GET /api/demo`                                | anyone                                 |
+| Anyone          | Search the builds of the public demo project, one page at a time                                   | `GET /api/demo`                                | anyone                                 |
 | Anyone          | See a build and its snapshots in the public demo project                                           | `GET /api/demo/builds/:id`                     | anyone                                 |
 | Anyone          | Look at a screenshot or diff from the public demo project                                          | `GET /api/demo/img/:buildId/:snapshotId/:kind` | anyone                                 |
 | Anyone          | Open the latest Storybook of the public demo project                                               | `GET /api/demo/storybook`                      | anyone                                 |
@@ -63,7 +63,7 @@ each one turns away every caller not named for it.
 | Reviewer        | List the projects                                                                                  | `GET /api/projects`                            | signed-in user                         |
 | Reviewer        | Create a project and its upload token                                                              | `POST /api/projects`                           | signed-in user                         |
 | Reviewer        | Replace the upload token of a project                                                              | `POST /api/projects/:id/token`                 | signed-in user                         |
-| Reviewer        | List the builds of a project                                                                       | `GET /api/projects/:id`                        | signed-in user                         |
+| Reviewer        | Search the builds of a project, one page at a time                                                 | `GET /api/projects/:id`                        | signed-in user                         |
 | Reviewer        | Open the latest Storybook of a branch                                                              | `GET /api/projects/:id/storybook`              | signed-in user                         |
 | Reviewer        | See a build and its snapshots                                                                      | `GET /api/builds/:id`                          | signed-in user                         |
 | Reviewer        | Accept, reject or undo                                                                             | `POST /api/builds/:id/review`                  | signed-in user                         |
