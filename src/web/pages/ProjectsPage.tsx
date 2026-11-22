@@ -9,9 +9,8 @@ import { SetupSnippet } from "../components/SetupSnippet";
 import { Lede, Muted } from "../components/Text";
 import styles from "./ProjectsPage.module.css";
 
-function NewProject({ onCreated }: { onCreated: () => void }) {
+function NewProject({ onCreated }: { onCreated: (token: string) => void }) {
   const [form, setForm] = useState({ id: "", repo: "", defaultBranch: "main" });
-  const [token, setToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const submit = async (e: FormEvent) => {
@@ -19,14 +18,11 @@ function NewProject({ onCreated }: { onCreated: () => void }) {
     setError(null);
     try {
       const res = await api<{ token: string }>("/api/projects", { method: "POST", body: form });
-      setToken(res.token);
-      onCreated();
+      onCreated(res.token);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not create the project.");
     }
   };
-
-  if (token) return <SetupSnippet token={token} origin={location.origin} />;
 
   const field = (key: keyof typeof form) => ({
     value: form[key],
@@ -63,6 +59,7 @@ export function ProjectsPage() {
     usage: { browserMinutesToday: number; browserMinutesPerDay: number; retentionDays: number };
   }>("/api/projects");
   const [creating, setCreating] = useState(false);
+  const [created, setCreated] = useState<string | null>(null);
   if (error) {
     return (
       <Page>
@@ -77,7 +74,19 @@ export function ProjectsPage() {
     <Page>
       <PageHead
         title="Projects"
-        actions={!empty && !creating && <Button onClick={() => setCreating(true)}>New project</Button>}
+        actions={
+          !empty &&
+          !creating && (
+            <Button
+              onClick={() => {
+                setCreated(null);
+                setCreating(true);
+              }}
+            >
+              New project
+            </Button>
+          )
+        }
       />
 
       {empty && !creating && (
@@ -86,7 +95,16 @@ export function ProjectsPage() {
           builds.
         </Lede>
       )}
-      {(empty || creating) && <NewProject onCreated={reload} />}
+      {created && <SetupSnippet token={created} origin={location.origin} />}
+      {!created && (empty || creating) && (
+        <NewProject
+          onCreated={(token) => {
+            setCreated(token);
+            setCreating(false);
+            reload();
+          }}
+        />
+      )}
 
       {!empty && (
         <Rows>

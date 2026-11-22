@@ -179,7 +179,7 @@ export function ProjectPage({ id, readOnly = false }: { id: string; readOnly?: b
   const showsLaterPages = useRef(false);
   const { data, error } = useResource<BuildPage>(
     path,
-    (d) => !showsLaterPages.current && d.builds.some((b) => inProgress(b.status)),
+    (d) => !showsLaterPages.current && (d.builds.length === 0 || d.builds.some((b) => inProgress(b.status))),
     { keepPrevious: true },
   );
   const later = useLaterPages(id, readOnly, filter, path, data);

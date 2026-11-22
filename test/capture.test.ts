@@ -204,6 +204,11 @@ describe("acquireBrowser", () => {
     expect(await acquire(env, null, 1, "vrt.test")).toBe(browser);
   });
 
+  it("still launches where limits come back without the open sessions, as in local development", async () => {
+    client.limits.mockResolvedValue({} as never);
+    expect(await acquire(env, null, 1, "vrt.test")).toBe(browser);
+  });
+
   it("waits for Browser Run's reported acquisition delay", async () => {
     vi.useFakeTimers();
     client.limits.mockResolvedValue({

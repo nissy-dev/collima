@@ -53,6 +53,7 @@ async function waitForBrowserSlot(env: Env, maxConcurrent: number): Promise<void
   } catch {
     return;
   }
+  if (!Array.isArray(current?.activeSessions)) return;
   const open = current.activeSessions.length;
   if (open >= maxConcurrent) {
     throw new Error(`${open} browsers are already open (limit ${maxConcurrent}); waiting for one to finish`);
