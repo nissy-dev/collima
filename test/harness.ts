@@ -1,7 +1,7 @@
-import { encode } from "fast-png";
 import { type Identity, SESSION_COOKIE, signSession } from "../src/worker/auth";
 import type { Env } from "../src/worker/env";
 import worker from "../src/worker/index";
+import { encodePng } from "../src/worker/png";
 import { sha256Hex } from "../src/worker/util";
 import { runCapture } from "../src/worker/workflow";
 
@@ -238,8 +238,8 @@ export async function detail(t: TestEnv, cookie: string, buildId: string): Promi
   return res.json();
 }
 
-export function solid(width: number, height: number, rgb: [number, number, number]): Uint8Array {
+export function solid(width: number, height: number, rgb: [number, number, number]): Promise<Uint8Array> {
   const data = new Uint8Array(width * height * 4);
   for (let i = 0; i < width * height; i++) data.set([...rgb, 255], i * 4);
-  return encode({ width, height, data, channels: 4, depth: 8 });
+  return encodePng({ width, height, data });
 }

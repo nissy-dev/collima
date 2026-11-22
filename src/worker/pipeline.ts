@@ -399,7 +399,7 @@ async function compareSnapshot(
     readImage(env, row.build_id, row.id, "current"),
   ]);
   if (!before || !after) return added;
-  const diff = diffPng(before, after);
+  const diff = await diffPng(before, after);
   if (!diff.diffPng) return unchanged;
   const diffHash = await sha256Hex(diff.diffPng);
   await Promise.all([

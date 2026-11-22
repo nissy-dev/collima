@@ -39,7 +39,6 @@
   },
   "dependencies": {
     "@cloudflare/puppeteer": "2.0.0",
-    "fast-png": "8.0.0",
     "hono": "4.13.16",
     "jose": "6.2.15",
     "pixelmatch": "8.0.0",

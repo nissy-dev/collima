@@ -21,8 +21,8 @@ import {
 
 installFakeCapture();
 
-const WHITE = solid(40, 20, [255, 255, 255]);
-const RED = solid(40, 20, [255, 0, 0]);
+const WHITE = await solid(40, 20, [255, 255, 255]);
+const RED = await solid(40, 20, [255, 0, 0]);
 
 let t: TestEnv;
 let cookie: string;
@@ -216,7 +216,7 @@ describe("comparison with the baseline", () => {
     await build(t, token, versionedStorybook("1", ["a--a"]), {
       branch: "main",
     });
-    render({ "a--a": solid(40, 30, [255, 255, 255]) });
+    render({ "a--a": await solid(40, 30, [255, 255, 255]) });
     const id = await build(t, token, versionedStorybook("2", ["a--a"]), {
       branch: "feature",
     });

@@ -25,8 +25,8 @@ import {
 
 installFakeCapture();
 
-const SAME = solid(20, 20, [255, 255, 255]);
-const CHANGED = solid(20, 20, [255, 0, 0]);
+const SAME = await solid(20, 20, [255, 255, 255]);
+const CHANGED = await solid(20, 20, [255, 0, 0]);
 const realWorkerReplayTimeoutMs = 300_000;
 
 const model = buildLifecycle({ granularity: "operation", retriedSteps: false });

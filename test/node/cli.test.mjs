@@ -220,7 +220,7 @@ describe("vrt upload", () => {
       }
     };
     const args = ["--url", url, "--token", token, "--commit", "abc1234"];
-    fake.renders.set("a--a", solid(20, 20, [255, 255, 255]));
+    fake.renders.set("a--a", await solid(20, 20, [255, 255, 255]));
     const main = await vrt([
       "upload",
       await writeStorybook("four", storybook({ "a--a": {} }, { v: "1" })),
@@ -231,7 +231,7 @@ describe("vrt upload", () => {
     expect(main.code).toBe(0);
     expect(main.stdout).toContain("1 snapshots: 0 changed, 1 new, 0 removed, 0 errors");
 
-    fake.renders.set("a--a", solid(20, 20, [0, 0, 0]));
+    fake.renders.set("a--a", await solid(20, 20, [0, 0, 0]));
     const next = await writeStorybook("four", storybook({ "a--a": {} }, { v: "2" }));
     const feature = await vrt(["upload", next, ...args, "--branch", "feature"]);
     expect(feature.code).toBe(1);

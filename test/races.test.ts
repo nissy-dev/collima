@@ -18,8 +18,8 @@ import {
 
 installFakeCapture();
 
-const WHITE = solid(40, 20, [255, 255, 255]);
-const RED = solid(40, 20, [255, 0, 0]);
+const WHITE = await solid(40, 20, [255, 255, 255]);
+const RED = await solid(40, 20, [255, 0, 0]);
 
 let t: TestEnv;
 let cookie: string;

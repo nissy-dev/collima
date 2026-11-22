@@ -54,12 +54,12 @@ describe("capture workflow on the Workflows engine", () => {
   });
 
   it("captures, compares and settles a build", async () => {
-    fake.renders.set("a--a", solid(40, 20, [255, 255, 255]));
-    fake.renders.set("b--b", solid(40, 20, [255, 255, 255]));
+    fake.renders.set("a--a", await solid(40, 20, [255, 255, 255]));
+    fake.renders.set("b--b", await solid(40, 20, [255, 255, 255]));
     const main = await buildWithEngine(storybook({ "a--a": {}, "b--b": {} }, { v: "1" }), "main");
     expect((await detail(t, cookie, main)).build.status).toBe("accepted");
 
-    fake.renders.set("a--a", solid(40, 20, [255, 0, 0]));
+    fake.renders.set("a--a", await solid(40, 20, [255, 0, 0]));
     const feature = await buildWithEngine(storybook({ "a--a": {}, "b--b": {} }, { v: "2" }), "feature");
     const d = await detail(t, cookie, feature);
     expect(d.build).toMatchObject({ status: "pending", baselineBuildId: main });
@@ -71,7 +71,7 @@ describe("capture workflow on the Workflows engine", () => {
 
   it("splits a build that needs several batches and several browsers", async () => {
     const ids = Array.from({ length: 120 }, (_, i) => `story--n${i}`);
-    for (const id of ids) fake.renders.set(id, solid(8, 8, [0, 0, 0]));
+    for (const id of ids) fake.renders.set(id, await solid(8, 8, [0, 0, 0]));
     const id = await buildWithEngine(storybook(Object.fromEntries(ids.map((s) => [s, {}]))), "main");
     const d = await detail(t, cookie, id);
     expect(d.build.status).toBe("accepted");

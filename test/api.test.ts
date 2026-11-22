@@ -395,7 +395,7 @@ describe("projects", () => {
 
   it("lists the builds of a project, newest first", async () => {
     const token = await createProject(t, cookie);
-    fake.renders.set("a--a", solid(10, 10, [0, 0, 0]));
+    fake.renders.set("a--a", await solid(10, 10, [0, 0, 0]));
     await build(t, token, storybook({ "a--a": {} }, { v: "1" }), {
       branch: "main",
     });
@@ -670,7 +670,7 @@ describe("hosted Storybook", () => {
 
   beforeEach(async () => {
     token = await createProject(t, cookie);
-    fake.renders.set("a--a", solid(10, 10, [0, 0, 0]));
+    fake.renders.set("a--a", await solid(10, 10, [0, 0, 0]));
     id = await build(t, token, storybook({ "a--a": {} }, { "assets/app.js": "console.log(1)" }), {
       branch: "main",
     });
@@ -750,7 +750,7 @@ describe("errors and framing", () => {
 
   it("keeps a hosted Storybook framable by its own manager page", async () => {
     const token = await createProject(t, cookie);
-    fake.renders.set("a--a", solid(10, 10, [0, 0, 0]));
+    fake.renders.set("a--a", await solid(10, 10, [0, 0, 0]));
     const id = await build(t, token, storybook({ "a--a": {} }), { branch: "main" });
     const { storybookUrl } = await detail(t, cookie, id);
     const res = await call(t, storybookUrl.replace(/index\.html$/, "iframe.html"));
@@ -797,7 +797,7 @@ describe("errors and framing", () => {
     ["a snapshot id that is not an integer", { snapshotIds: ["1"], review: "accepted" }],
   ])("refuses a review with %s", async (_name, body) => {
     const token = await createProject(t, cookie);
-    fake.renders.set("a--a", solid(10, 10, [0, 0, 0]));
+    fake.renders.set("a--a", await solid(10, 10, [0, 0, 0]));
     const id = await build(t, token, storybook({ "a--a": {} }), { branch: "feature", trustedCi: false });
     const res = await call(t, `/api/builds/${id}/review`, { method: "POST", cookie, body });
     expect(res.status).toBe(400);
@@ -807,7 +807,7 @@ describe("errors and framing", () => {
 describe("images", () => {
   it("are private and addressed by build, snapshot and kind", async () => {
     const token = await createProject(t, cookie);
-    const png = solid(10, 10, [0, 0, 0]);
+    const png = await solid(10, 10, [0, 0, 0]);
     fake.renders.set("a--a", png);
     const id = await build(t, token, storybook({ "a--a": {} }), {
       branch: "main",
@@ -845,7 +845,7 @@ describe("public demo", () => {
       repo: "nissy-dev/collima",
     });
     const privateToken = await createProject(t, cookie, "private");
-    const png = solid(10, 10, [31, 95, 209]);
+    const png = await solid(10, 10, [31, 95, 209]);
     fake.renders.set("button--primary", png);
     const demoBuild = await build(t, demoToken, storybook({ "button--primary": {} }), { branch: "main" });
     const privateBuild = await build(t, privateToken, storybook({ "button--primary": {} }), {
