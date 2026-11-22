@@ -1,5 +1,6 @@
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { createMiddleware } from "hono/factory";
+import { HTTPException } from "hono/http-exception";
 import {
   type AppEnv,
   authModes,
@@ -26,8 +27,17 @@ type App = AppEnv;
 export const app = new Hono<App>();
 
 app.onError((err, c) => {
+  if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);
   console.error(err);
-  return c.json({ error: err instanceof Error ? err.message : "Internal error" }, 500);
+  return c.json({ error: "Internal error" }, 500);
+});
+
+const NO_FRAMING = { "x-frame-options": "DENY", "content-security-policy": "frame-ancestors 'none'" };
+
+app.use("*", async (c, next) => {
+  await next();
+  if (c.req.path.startsWith("/_sb/")) return;
+  for (const [name, value] of Object.entries(NO_FRAMING)) c.res.headers.set(name, value);
 });
 
 const HASH_RE = /^[0-9a-f]{64}$/;
@@ -84,70 +94,118 @@ async function ciBuild(c: { env: Env; var: { project: ProjectRow } }, id: string
   return build;
 }
 
+type JsonObject = Record<string, unknown>;
+
+const badRequest = (message: string) => new HTTPException(400, { message });
+
+async function readJson(c: Context<App>): Promise<JsonObject> {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    throw badRequest("The body must be JSON");
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    throw badRequest("The body must be a JSON object");
+  }
+  return body as JsonObject;
+}
+
+function optionalString(value: unknown, field: string, max = Number.POSITIVE_INFINITY): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === "string" && value.length <= max) return value;
+  throw badRequest(
+    Number.isFinite(max)
+      ? `${field} must be a string of at most ${max} characters`
+      : `${field} must be a string`,
+  );
+}
+
 interface BuildRequest {
-  branch?: string;
-  commit?: string;
+  branch: string;
+  commit: string;
   message?: string;
   pr?: number;
   baseBranch?: string;
-  viewports?: number[];
-  provenance?: string;
-  files?: { path: string; hash: string; size: number }[];
+  viewports: number[];
+  provenance: unknown;
+  manifest: Manifest;
 }
 
-class RequestError extends Error {
-  constructor(
-    message: string,
-    public status: 400 | 403 | 413 = 400,
-  ) {
-    super(message);
-  }
-}
-
-function checkCommitAndBranch(body: BuildRequest): { branch: string; commit: string } {
-  if (!body.branch || !body.commit) throw new RequestError("branch and commit are required");
+function checkCommitAndBranch(body: JsonObject): { branch: string; commit: string } {
+  const { branch, commit } = body;
+  if (!branch || !commit) throw badRequest("branch and commit are required");
   // The commit is interpolated into a GitHub API path.
-  if (typeof body.commit !== "string" || !COMMIT_RE.test(body.commit)) {
-    throw new RequestError("commit must be a commit SHA (7 to 64 hex characters)");
+  if (typeof commit !== "string" || !COMMIT_RE.test(commit)) {
+    throw badRequest("commit must be a commit SHA (7 to 64 hex characters)");
   }
-  if (typeof body.branch !== "string" || body.branch.length > 255) {
-    throw new RequestError("branch must be a string of at most 255 characters");
+  if (typeof branch !== "string" || branch.length > 255) {
+    throw badRequest("branch must be a string of at most 255 characters");
   }
-  return { branch: body.branch, commit: body.commit };
+  return { branch, commit };
 }
 
-function manifestOf(files: NonNullable<BuildRequest["files"]>, maxBuildBytes: number): Manifest {
-  if (files.length === 0 || files.length > MAX_FILES) {
-    throw new RequestError(`files must contain between 1 and ${MAX_FILES} entries`);
+interface FileEntry {
+  path: string;
+  hash: string;
+  size: number;
+}
+
+function fileEntry(value: unknown): FileEntry {
+  const f = (typeof value === "object" && value !== null ? value : {}) as Partial<
+    Record<keyof FileEntry, unknown>
+  >;
+  if (typeof f.path !== "string" || typeof f.hash !== "string" || !HASH_RE.test(f.hash)) {
+    throw badRequest(`Invalid file entry: ${String(f.path)}`);
   }
-  const totalBytes = files.reduce((sum, f) => sum + (Number(f.size) || 0), 0);
+  if (f.path.split("/").includes("..")) throw badRequest(`Invalid file entry: ${f.path}`);
+  const size = Number(f.size) || 0;
+  if (size > MAX_FILE_BYTES) throw badRequest(`File too large: ${f.path}`);
+  return { path: f.path, hash: f.hash, size };
+}
+
+function manifestOf(files: unknown, maxBuildBytes: number): Manifest {
+  if (!Array.isArray(files) || files.length === 0 || files.length > MAX_FILES) {
+    throw badRequest(`files must contain between 1 and ${MAX_FILES} entries`);
+  }
+  const entries = files.map(fileEntry);
+  const totalBytes = entries.reduce((sum, f) => sum + f.size, 0);
   if (totalBytes > maxBuildBytes) {
-    throw new RequestError(
-      `The Storybook is ${Math.ceil(totalBytes / 1024 / 1024)} MB, above the limit of ` +
+    throw new HTTPException(413, {
+      message:
+        `The Storybook is ${Math.ceil(totalBytes / 1024 / 1024)} MB, above the limit of ` +
         `${maxBuildBytes / 1024 / 1024} MB (MAX_BUILD_MB).`,
-      413,
-    );
+    });
   }
   const manifest: Manifest = {};
-  for (const f of files) {
-    if (typeof f.path !== "string" || !HASH_RE.test(f.hash) || f.path.split("/").includes("..")) {
-      throw new RequestError(`Invalid file entry: ${f.path}`);
-    }
-    if (f.size > MAX_FILE_BYTES) throw new RequestError(`File too large: ${f.path}`);
-    manifest[f.path.replace(/^\/+/, "")] = f.hash;
-  }
+  for (const f of entries) manifest[f.path.replace(/^\/+/, "")] = f.hash;
   if (!manifest["index.json"] || !manifest["iframe.html"]) {
-    throw new RequestError("Not a Storybook build: index.json and iframe.html are required (Storybook 7+)");
+    throw badRequest("Not a Storybook build: index.json and iframe.html are required (Storybook 7+)");
   }
   return manifest;
 }
 
-function viewportsOf(body: BuildRequest): number[] {
-  const viewports = [...new Set(body.viewports?.length ? body.viewports : [1280])];
-  if (viewports.length > 8 || viewports.some((v) => !Number.isInteger(v) || v < 200 || v > 3840)) {
-    throw new RequestError("viewports must be up to 8 integer widths between 200 and 3840");
-  }
+const isViewport = (v: unknown): v is number =>
+  Number.isInteger(v) && (v as number) >= 200 && (v as number) <= 3840;
+
+function viewportsOf(value: unknown): number[] {
+  const error = badRequest("viewports must be up to 8 integer widths between 200 and 3840");
+  if (value !== undefined && value !== null && !Array.isArray(value)) throw error;
+  const viewports = [...new Set(Array.isArray(value) && value.length > 0 ? value : [1280])];
+  if (viewports.length > 8 || !viewports.every(isViewport)) throw error;
   return viewports;
+}
+
+function parseBuildRequest(body: JsonObject, maxBuildBytes: number): BuildRequest {
+  return {
+    ...checkCommitAndBranch(body),
+    manifest: manifestOf(body.files, maxBuildBytes),
+    viewports: viewportsOf(body.viewports),
+    message: optionalString(body.message, "message"),
+    pr: Number.isInteger(body.pr) ? (body.pr as number) : undefined,
+    baseBranch: optionalString(body.baseBranch, "baseBranch", 255),
+    provenance: body.provenance,
+  };
 }
 
 async function extendFileRetention(env: Env, projectId: string, hashes: string[]): Promise<void> {
@@ -163,55 +221,28 @@ async function hasTrustedCiProvenance(
   env: Env,
   project: ProjectRow,
   origin: string,
-  identity: { branch: string; commit: string },
-  body: BuildRequest,
-  manifest: Manifest,
-  viewports: number[],
+  request: BuildRequest,
 ): Promise<boolean> {
-  if (body.provenance === undefined) return false;
-  if (typeof body.provenance !== "string" || body.provenance.length > 16_384) {
-    throw new RequestError("Invalid CI provenance");
-  }
+  const { provenance, manifest, ...declared } = request;
+  if (provenance === undefined) return false;
+  if (typeof provenance !== "string" || provenance.length > 16_384) throw badRequest("Invalid CI provenance");
   const declaration = {
-    ...identity,
-    message: body.message,
-    pr: body.pr,
-    baseBranch: body.baseBranch,
-    viewports,
+    ...declared,
     files: Object.entries(manifest).map(([path, hash]) => ({ path, hash })),
   };
   const audience = await ciProvenanceAudience(origin, declaration);
-  if (!(await verifyCiProvenance(env, body.provenance, project, audience, declaration))) {
-    throw new RequestError("Invalid CI provenance", 403);
+  if (!(await verifyCiProvenance(env, provenance, project, audience, declaration))) {
+    throw new HTTPException(403, { message: "Invalid CI provenance" });
   }
   return true;
 }
 
 ci.post("/builds", async (c) => {
   const project = c.var.project;
-  const body = await c.req.json<BuildRequest>();
+  const request = parseBuildRequest(await readJson(c), limits(c.env).maxBuildBytes);
   const origin = publicOrigin(c.env, c.req.raw);
-  let manifest: Manifest;
-  let viewports: number[];
-  let buildIdentity: { branch: string; commit: string };
-  let trustedCi: boolean;
-  try {
-    buildIdentity = checkCommitAndBranch(body);
-    manifest = manifestOf(body.files ?? [], limits(c.env).maxBuildBytes);
-    viewports = viewportsOf(body);
-    trustedCi = await hasTrustedCiProvenance(
-      c.env,
-      project,
-      origin,
-      buildIdentity,
-      body,
-      manifest,
-      viewports,
-    );
-  } catch (err) {
-    if (err instanceof RequestError) return c.json({ error: err.message }, err.status);
-    throw err;
-  }
+  const trustedCi = await hasTrustedCiProvenance(c.env, project, origin, request);
+  const { manifest, viewports } = request;
 
   const id = randomHex(8);
   await c.env.BUCKET.put(keys.manifest(id), JSON.stringify(manifest), {
@@ -230,11 +261,11 @@ ci.post("/builds", async (c) => {
     .bind(
       id,
       project.id,
-      buildIdentity.branch,
-      buildIdentity.commit,
-      body.message?.slice(0, 500) ?? null,
-      Number.isInteger(body.pr) ? body.pr : null,
-      body.baseBranch || project.default_branch,
+      request.branch,
+      request.commit,
+      request.message?.slice(0, 500) ?? null,
+      request.pr ?? null,
+      request.baseBranch || project.default_branch,
       JSON.stringify(viewports),
       origin,
       trustedCi ? 1 : 0,
@@ -375,6 +406,14 @@ ci.get("/builds/:id", async (c) => {
 
 app.route("/api/ci", ci);
 
+function storybookFilePath(encoded: string): string | null {
+  try {
+    return decodeURIComponent(encoded) || "index.html";
+  } catch {
+    return null;
+  }
+}
+
 app.get("/_sb/:buildId/:token/*", async (c) => {
   const { buildId, token } = c.req.param();
   const [viewToken, captureToken] = await Promise.all([
@@ -386,7 +425,8 @@ app.get("/_sb/:buildId/:token/*", async (c) => {
   }
 
   const prefix = `/_sb/${buildId}/${token}/`;
-  const path = decodeURIComponent(new URL(c.req.url).pathname.slice(prefix.length)) || "index.html";
+  const path = storybookFilePath(new URL(c.req.url).pathname.slice(prefix.length));
+  if (path === null) return c.text("Not found", 404);
   const manifest = await getManifest(c.env, buildId);
   const hash = manifest?.[path];
   if (!hash) return c.text("Not found", 404);
@@ -581,17 +621,14 @@ api.get("/projects", async (c) => {
 });
 
 api.post("/projects", async (c) => {
-  const body = await c.req.json<{
-    id?: string;
-    name?: string;
-    repo?: string;
-    defaultBranch?: string;
-  }>();
-  const id = body.id?.trim() ?? "";
+  const body = await readJson(c);
+  const id = optionalString(body.id, "ID", 63)?.trim() ?? "";
   if (!PROJECT_ID_RE.test(id)) {
     return c.json({ error: "ID must be lowercase letters, digits and hyphens" }, 400);
   }
-  const repo = body.repo?.trim() || null;
+  const name = optionalString(body.name, "name", 100)?.trim() || id;
+  const defaultBranch = optionalString(body.defaultBranch, "defaultBranch", 255)?.trim() || "main";
+  const repo = optionalString(body.repo, "repo", 200)?.trim() || null;
   if (repo && !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
     return c.json({ error: "Repository must look like owner/name" }, 400);
   }
@@ -600,14 +637,7 @@ api.post("/projects", async (c) => {
     await c.env.DB.prepare(
       "INSERT INTO projects (id, name, repo, default_branch, token_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)",
     )
-      .bind(
-        id,
-        body.name?.trim() || id,
-        repo,
-        body.defaultBranch?.trim() || "main",
-        await sha256Hex(token),
-        now(),
-      )
+      .bind(id, name, repo, defaultBranch, await sha256Hex(token), now())
       .run();
   } catch (err) {
     if (String(err).includes("UNIQUE"))
@@ -683,22 +713,29 @@ api.get("/builds/:id", async (c) => {
   });
 });
 
+function snapshotIdsOf(value: unknown): number[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (Array.isArray(value) && value.every(Number.isInteger)) return value;
+  throw badRequest("snapshotIds must be a list of snapshot ids");
+}
+
+function reviewOf(value: unknown): "accepted" | "rejected" | null {
+  if (value === undefined || value === null) return null;
+  if (value === "accepted" || value === "rejected") return value;
+  throw badRequest("review must be accepted, rejected or null");
+}
+
 api.post("/builds/:id/review", async (c) => {
+  const body = await readJson(c);
+  const snapshotIds = snapshotIdsOf(body.snapshotIds);
+  const review = reviewOf(body.review);
   const build = await c.env.DB.prepare("SELECT * FROM builds WHERE id = ?")
     .bind(c.req.param("id"))
     .first<BuildRow>();
   if (!build) return c.json({ error: "Build not found" }, 404);
   if (!isReviewable(build)) return c.json({ error: `A ${build.status} build cannot be reviewed` }, 409);
-  const body = await c.req.json<{
-    snapshotIds?: number[];
-    review?: "accepted" | "rejected" | null;
-  }>();
-  const review = body.review ?? null;
-  if (review !== null && review !== "accepted" && review !== "rejected") {
-    return c.json({ error: "review must be accepted, rejected or null" }, 400);
-  }
   const settled = await reviewSnapshots(c.env, build.id, {
-    snapshotIds: body.snapshotIds,
+    snapshotIds,
     review,
     reviewer: c.var.identity.name,
   });
@@ -723,7 +760,7 @@ api.get("/tokens", async (c) => {
 });
 
 api.post("/tokens", async (c) => {
-  const body = await c.req.json<{ name?: string }>();
+  const body = await readJson(c);
   const name = typeof body.name === "string" ? body.name.trim() : "";
   if (!name || name.length > 100) return c.json({ error: "Name must be 1 to 100 characters" }, 400);
   const count = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM api_tokens").first<{ n: number }>();

@@ -363,6 +363,14 @@ describe("projects", () => {
     [{ id: "" }, 400],
     [{ id: "ok", repo: "not a repo" }, 400],
     [{ id: "ok", repo: "https://github.com/acme/app" }, 400],
+    [{ id: 1 }, 400],
+    [{ id: "ok", name: ["x"] }, 400],
+    [{ id: "ok", name: "n".repeat(101) }, 400],
+    [{ id: "ok", repo: 1 }, 400],
+    [{ id: "ok", defaultBranch: {} }, 400],
+    [{ id: "ok", defaultBranch: "b".repeat(256) }, 400],
+    [[], 400],
+    [null, 400],
   ])("rejects %o", async (body, status) => {
     expect((await create(body)).status).toBe(status);
   });
@@ -454,6 +462,18 @@ describe("uploading a build", () => {
     ],
     ["a commit with a query string", { branch: "main", commit: "abc1234?x=1", files: valid }],
     ["a branch that is not a string", { branch: { a: 1 }, commit: "abc1234", files: valid }],
+    ["a message that is not a string", { branch: "main", commit: "abc1234", files: valid, message: 1 }],
+    [
+      "a base branch that is not a string",
+      { branch: "main", commit: "abc1234", files: valid, baseBranch: [] },
+    ],
+    [
+      "a base branch that is too long",
+      { branch: "main", commit: "abc1234", files: valid, baseBranch: "b".repeat(256) },
+    ],
+    ["files that are not a list", { branch: "main", commit: "abc1234", files: { a: 1 } }],
+    ["a file entry that is not an object", { branch: "main", commit: "abc1234", files: [...valid, null] }],
+    ["viewports that are not a list", { branch: "main", commit: "abc1234", files: valid, viewports: 1280 }],
     [
       "too many viewports",
       {
@@ -716,6 +736,71 @@ describe("hosted Storybook", () => {
 
     expect((await call(t, "/api/projects/demo/storybook?branch=nope", { cookie })).status).toBe(404);
     expect((await call(t, "/api/projects/demo/storybook")).status).toBe(401);
+  });
+});
+
+describe("errors and framing", () => {
+  it("forbids other sites from framing what the Worker serves to people", async () => {
+    for (const path of ["/api/me", "/api/projects", "/auth/github", "/api/nope"]) {
+      const res = await call(t, path, { cookie });
+      expect(res.headers.get("x-frame-options"), path).toBe("DENY");
+      expect(res.headers.get("content-security-policy"), path).toBe("frame-ancestors 'none'");
+    }
+  });
+
+  it("keeps a hosted Storybook framable by its own manager page", async () => {
+    const token = await createProject(t, cookie);
+    fake.renders.set("a--a", solid(10, 10, [0, 0, 0]));
+    const id = await build(t, token, storybook({ "a--a": {} }), { branch: "main" });
+    const { storybookUrl } = await detail(t, cookie, id);
+    const res = await call(t, storybookUrl.replace(/index\.html$/, "iframe.html"));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-frame-options")).toBeNull();
+    expect(res.headers.get("content-security-policy")).not.toContain("frame-ancestors");
+    expect((await call(t, storybookUrl.replace(/index\.html$/, "%E0%A4%A.js"))).status).toBe(404);
+  });
+
+  it("does not reveal the message of an unexpected error", async () => {
+    forgetSigningKey();
+    t.env.DB = {
+      prepare() {
+        throw new Error("D1_ERROR: no such column: secret_column");
+      },
+    } as unknown as D1Database;
+    const res = await call(t, "/api/projects", { cookie });
+    expect(res.status).toBe(500);
+    expect(await json(res)).toEqual({ error: "Internal error" });
+  });
+
+  it("answers a body that is not JSON with 400", async () => {
+    const token = await createProject(t, cookie);
+    const requests: [string, { cookie?: string; token?: string }][] = [
+      ["/api/projects", { cookie }],
+      ["/api/tokens", { cookie }],
+      ["/api/builds/x/review", { cookie }],
+      ["/api/ci/builds", { token }],
+    ];
+    for (const [path, auth] of requests) {
+      const res = await call(t, path, {
+        method: "POST",
+        ...auth,
+        raw: "{not json",
+        headers: { "content-type": "application/json" },
+      });
+      expect(res.status, path).toBe(400);
+      expect((await json(res)).error, path).toEqual(expect.any(String));
+    }
+  });
+
+  it.each([
+    ["snapshot ids that are not a list", { snapshotIds: 1, review: "accepted" }],
+    ["a snapshot id that is not an integer", { snapshotIds: ["1"], review: "accepted" }],
+  ])("refuses a review with %s", async (_name, body) => {
+    const token = await createProject(t, cookie);
+    fake.renders.set("a--a", solid(10, 10, [0, 0, 0]));
+    const id = await build(t, token, storybook({ "a--a": {} }), { branch: "feature", trustedCi: false });
+    const res = await call(t, `/api/builds/${id}/review`, { method: "POST", cookie, body });
+    expect(res.status).toBe(400);
   });
 });
 
