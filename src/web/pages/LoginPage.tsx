@@ -53,8 +53,8 @@ export function LoginPage({ me, onDone }: { me: Me; onDone: () => void }) {
       )}
       {!me.auth.github && !me.auth.access && !me.auth.dev && (
         <ErrorNote>
-          Nobody can sign in yet. Set up GitHub sign-in or Cloudflare Access on this deployment; the README
-          explains how under "Authentication".
+          Nobody can sign in yet. Set up GitHub sign-in or Cloudflare Access on this deployment;
+          docs/guide/authentication.md in the repository explains how.
         </ErrorNote>
       )}
     </main>

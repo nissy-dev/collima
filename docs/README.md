@@ -1,5 +1,8 @@
 # Decisions
 
+How to set up and use collima is in the [user guide](guide/README.md). This page indexes the decisions
+behind it.
+
 Two kinds of records, both numbered and never renumbered:
 
 - **Design docs** (`docs/design/`): what to build and why, written before the code. They name the
