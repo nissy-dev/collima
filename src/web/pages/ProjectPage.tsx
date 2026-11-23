@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   api,
   type Build,
@@ -12,6 +12,7 @@ import {
   timeAgo,
   useResource,
 } from "../api";
+import { joinBuildPages } from "../build-pages";
 import { Button, ButtonLink } from "../components/Button";
 import { StatusChip } from "../components/Chip";
 import { ErrorNote } from "../components/ErrorNote";
@@ -37,12 +38,16 @@ function ProjectHead({
   hasBuilds: boolean;
 }) {
   const [token, setToken] = useState<string | null>(null);
+  const [tokenError, setTokenError] = useState<string | null>(null);
   const replaceToken = async () => {
     if (!confirm("Replace the upload token? CI keeps failing until you update the VRT_TOKEN secret.")) return;
-    const res = await api<{ token: string }>(`/api/projects/${project.id}/token`, {
-      method: "POST",
-    });
-    setToken(res.token);
+    setTokenError(null);
+    try {
+      const res = await api<{ token: string }>(`/api/projects/${project.id}/token`, { method: "POST" });
+      setToken(res.token);
+    } catch (err) {
+      setTokenError(err instanceof Error ? err.message : "Could not replace the upload token.");
+    }
   };
   return (
     <>
@@ -66,6 +71,7 @@ function ProjectHead({
         }
       />
       {!readOnly && token && <SetupSnippet token={token} origin={location.origin} />}
+      {tokenError && <ErrorNote>{tokenError}</ErrorNote>}
     </>
   );
 }
@@ -155,19 +161,22 @@ function useLaterPages(
   filter: BuildFilter,
   path: string,
   first: BuildPage | null,
+  firstIsCurrent: boolean,
 ) {
   const [later, setLater] = useState<LoadedPages | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const current = later?.path === path ? later : null;
-  const next = current ? current.next : (first?.next ?? null);
+  if (later && later.path !== path) setLater(null);
+  const current = later?.path === path && firstIsCurrent ? later : null;
+  const next = current ? current.next : firstIsCurrent ? (first?.next ?? null) : null;
   const loadMore = async () => {
     if (next === null) return;
     setLoading(true);
     setError(null);
     try {
       const page = await api<BuildPage>(projectPath(id, readOnly, { ...filter, before: next }));
-      setLater({ path, builds: [...(current?.builds ?? []), ...page.builds], next: page.next });
+      const loaded = current?.builds ?? first?.builds ?? [];
+      setLater({ path, builds: [...loaded, ...page.builds], next: page.next });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load older builds.");
     } finally {
@@ -184,54 +193,43 @@ function EmptyBuilds({ filtered }: { filtered: boolean }) {
   );
 }
 
-export function ProjectPage({ id, readOnly = false }: { id: string; readOnly?: boolean }) {
-  const [filter, text, setText, setStatus] = useBuildFilter();
-  const path = projectPath(id, readOnly, filter);
-  const showsLaterPages = useRef(false);
-  const { data, error } = useResource<BuildPage>(
-    path,
-    (d) => !showsLaterPages.current && (d.builds.length === 0 || d.builds.some((b) => inProgress(b.status))),
-    { keepPrevious: true },
-  );
-  const later = useLaterPages(id, readOnly, filter, path, data);
-  showsLaterPages.current = later.builds.length > 0;
-
-  const filtered = Boolean(filter.q || filter.status);
-  if (error) {
-    return (
-      <Page>
-        <ErrorNote>{error.message}</ErrorNote>
-        {filtered && (
-          <Button
-            onClick={() => {
-              setText("");
-              setStatus("");
-            }}
-          >
-            Clear the search
-          </Button>
-        )}
-      </Page>
-    );
-  }
-  if (!data) return null;
-  const builds = [...data.builds, ...later.builds];
-
+function SearchFailed({ message, onClear }: { message: string; onClear: (() => void) | null }) {
   return (
-    <Page>
-      <ProjectHead project={data.project} readOnly={readOnly} hasBuilds={builds.length > 0 || filtered} />
-      {(builds.length > 0 || filtered) && (
-        <BuildFilters text={text} status={filter.status ?? ""} onText={setText} onStatus={setStatus} />
-      )}
-      {builds.length === 0 ? (
-        <EmptyBuilds filtered={filtered} />
-      ) : (
-        <Rows>
-          {builds.map((b) => (
-            <BuildRow key={b.id} build={b} />
-          ))}
-        </Rows>
-      )}
+    <>
+      <ErrorNote>{message}</ErrorNote>
+      {onClear && <Button onClick={onClear}>Clear the search</Button>}
+    </>
+  );
+}
+
+function BuildList({
+  builds,
+  filtered,
+  later,
+  refreshError,
+  busy,
+}: {
+  builds: Build[];
+  filtered: boolean;
+  later: ReturnType<typeof useLaterPages>;
+  refreshError: string | null;
+  busy: boolean;
+}) {
+  return (
+    <>
+      {refreshError && <ErrorNote>{refreshError}</ErrorNote>}
+      {busy && <Muted as="p">Searching…</Muted>}
+      <div className={busy ? styles.busy : undefined} aria-busy={busy} inert={busy}>
+        {builds.length === 0 ? (
+          <EmptyBuilds filtered={filtered} />
+        ) : (
+          <Rows>
+            {builds.map((b) => (
+              <BuildRow key={b.id} build={b} />
+            ))}
+          </Rows>
+        )}
+      </div>
       {later.error && <ErrorNote>{later.error}</ErrorNote>}
       {later.next !== null && (
         <div className={styles.more}>
@@ -239,6 +237,55 @@ export function ProjectPage({ id, readOnly = false }: { id: string; readOnly?: b
             {later.loading ? "Loading…" : "Show older builds"}
           </Button>
         </div>
+      )}
+    </>
+  );
+}
+
+export function ProjectPage({ id, readOnly = false }: { id: string; readOnly?: boolean }) {
+  const [filter, text, setText, setStatus] = useBuildFilter();
+  const path = projectPath(id, readOnly, filter);
+  const { data, current, error } = useResource<BuildPage>(
+    path,
+    (d) => d.builds.length === 0 || d.builds.some((b) => inProgress(b.status)),
+    { keepPrevious: true },
+  );
+  const later = useLaterPages(id, readOnly, filter, path, data, current);
+
+  const filtered = Boolean(filter.q || filter.status);
+  const clearSearch = filtered
+    ? () => {
+        setText("");
+        setStatus("");
+      }
+    : null;
+  if (!data) {
+    return error ? (
+      <Page>
+        <SearchFailed message={error.message} onClear={clearSearch} />
+      </Page>
+    ) : null;
+  }
+  const failed = error && !current ? error.message : null;
+  const builds = failed ? [] : joinBuildPages(data.builds, later.builds);
+  const showFilters = builds.length > 0 || filtered;
+
+  return (
+    <Page>
+      <ProjectHead project={data.project} readOnly={readOnly} hasBuilds={showFilters} />
+      {showFilters && (
+        <BuildFilters text={text} status={filter.status ?? ""} onText={setText} onStatus={setStatus} />
+      )}
+      {failed ? (
+        <SearchFailed message={failed} onClear={clearSearch} />
+      ) : (
+        <BuildList
+          builds={builds}
+          filtered={filtered}
+          later={later}
+          refreshError={error?.message ?? null}
+          busy={!current}
+        />
       )}
     </Page>
   );

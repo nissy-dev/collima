@@ -53,15 +53,31 @@ function NewProject({ onCreated }: { onCreated: (token: string) => void }) {
   );
 }
 
+function ProjectRow({ project: p }: { project: Project }) {
+  return (
+    <Row href={`/projects/${p.id}`}>
+      <RowMain title={p.name} detail={p.repo} />
+      <Muted>
+        {p.buildCount && p.lastBuildAt
+          ? `${p.buildCount} ${p.buildCount === 1 ? "build" : "builds"}, last ${timeAgo(p.lastBuildAt)}`
+          : "No builds yet"}
+      </Muted>
+      <span className={styles.status}>{p.lastStatus && <StatusChip status={p.lastStatus} />}</span>
+    </Row>
+  );
+}
+
+interface ProjectList {
+  projects: Project[];
+  githubReporting: boolean;
+  usage: { browserMinutesToday: number; browserMinutesPerDay: number; retentionDays: number };
+}
+
 export function ProjectsPage() {
-  const { data, error, reload } = useResource<{
-    projects: Project[];
-    githubReporting: boolean;
-    usage: { browserMinutesToday: number; browserMinutesPerDay: number; retentionDays: number };
-  }>("/api/projects");
+  const { data, current, error, reload } = useResource<ProjectList>("/api/projects");
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<string | null>(null);
-  if (error) {
+  if (error && !current) {
     return (
       <Page>
         <ErrorNote>{error.message}</ErrorNote>
@@ -97,6 +113,7 @@ export function ProjectsPage() {
         </Lede>
       )}
       {created && <SetupSnippet token={created} origin={location.origin} />}
+      {error && <ErrorNote>{error.message}</ErrorNote>}
       {!created && (empty || creating) && (
         <NewProject
           onCreated={(token) => {
@@ -110,30 +127,29 @@ export function ProjectsPage() {
       {!empty && (
         <Rows>
           {data.projects.map((p) => (
-            <Row key={p.id} href={`/projects/${p.id}`}>
-              <RowMain title={p.name} detail={p.repo} />
-              <Muted>
-                {p.buildCount && p.lastBuildAt
-                  ? `${p.buildCount} ${p.buildCount === 1 ? "build" : "builds"}, last ${timeAgo(p.lastBuildAt)}`
-                  : "No builds yet"}
-              </Muted>
-              <span className={styles.status}>{p.lastStatus && <StatusChip status={p.lastStatus} />}</span>
-            </Row>
+            <ProjectRow key={p.id} project={p} />
           ))}
         </Rows>
       )}
 
-      <Muted as="p" small>
-        Browser time used today: {data.usage.browserMinutesToday} of {data.usage.browserMinutesPerDay}{" "}
-        minutes. Builds are kept for {data.usage.retentionDays} days.
-      </Muted>
+      <ServiceNotes list={data} />
+    </Page>
+  );
+}
 
-      {!data.githubReporting && !empty && (
+function ServiceNotes({ list }: { list: ProjectList }) {
+  return (
+    <>
+      <Muted as="p" small>
+        Browser time used today: {list.usage.browserMinutesToday} of {list.usage.browserMinutesPerDay}{" "}
+        minutes. Builds are kept for {list.usage.retentionDays} days.
+      </Muted>
+      {!list.githubReporting && list.projects.length > 0 && (
         <Muted as="p" small>
           Commit statuses and pull request comments are off. Set the GITHUB_TOKEN secret on the Worker to turn
           them on.
         </Muted>
       )}
-    </Page>
+    </>
   );
 }

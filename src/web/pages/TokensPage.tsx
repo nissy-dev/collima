@@ -53,10 +53,10 @@ function NewToken({ onCreated }: { onCreated: (created: CreatedToken) => void })
 }
 
 export function TokensPage() {
-  const { data, error, reload } = useResource<{ tokens: McpToken[] }>("/api/tokens");
+  const { data, current, error, reload } = useResource<{ tokens: McpToken[] }>("/api/tokens");
   const [created, setCreated] = useState<CreatedToken | null>(null);
   const [revokeError, setRevokeError] = useState<string | null>(null);
-  if (error) {
+  if (error && !current) {
     return (
       <Page>
         <ErrorNote>{error.message}</ErrorNote>
@@ -95,7 +95,7 @@ export function TokensPage() {
         }}
       />
       {created && <McpSnippet token={created.token} origin={location.origin} />}
-      {revokeError && <ErrorNote>{revokeError}</ErrorNote>}
+      {(revokeError ?? error) && <ErrorNote>{revokeError ?? error?.message}</ErrorNote>}
 
       {data.tokens.length === 0 && <Muted as="p">No MCP tokens yet.</Muted>}
       {data.tokens.length > 0 && (

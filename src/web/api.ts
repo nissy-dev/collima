@@ -152,48 +152,79 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
   return data as T;
 }
 
+export type Loaded<T> =
+  | { outcome: "loaded"; data: T }
+  | { outcome: "failed"; error: ApiError }
+  | { outcome: "superseded" };
+
+/** Loads paths so that only the newest request counts: a slow, older response never replaces a newer one. */
+export function latestLoader<T>(load: (path: string) => Promise<T>) {
+  let newest = 0;
+  return async (path: string): Promise<Loaded<T>> => {
+    const request = ++newest;
+    try {
+      const data = await load(path);
+      return request === newest ? { outcome: "loaded", data } : { outcome: "superseded" };
+    } catch (err) {
+      if (request !== newest) return { outcome: "superseded" };
+      return { outcome: "failed", error: err instanceof ApiError ? err : new ApiError(0, String(err)) };
+    }
+  };
+}
+
+interface Shown<T> {
+  path: string;
+  data: T;
+}
+
 export function useResource<T>(
   path: string,
   shouldPoll?: (data: T) => boolean,
   { pollMs = 2500, keepPrevious = false }: { pollMs?: number; keepPrevious?: boolean } = {},
 ) {
-  const [data, setData] = useState<T | null>(null);
+  const [shown, setShown] = useState<Shown<T> | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const pollRef = useRef(shouldPoll);
   pollRef.current = shouldPoll;
-  const currentPath = useRef(path);
-  currentPath.current = path;
+  const shownRef = useRef(shown);
+  const [load] = useState(() => latestLoader<T>(api));
 
   const reload = useCallback(async () => {
-    try {
-      const next = await api<T>(path);
-      if (currentPath.current !== path) return null;
-      setData(next);
+    const result = await load(path);
+    if (result.outcome === "loaded") {
+      shownRef.current = { path, data: result.data };
+      setShown(shownRef.current);
       setError(null);
-      return next;
-    } catch (err) {
-      if (currentPath.current !== path) return null;
-      setError(err instanceof ApiError ? err : new ApiError(0, String(err)));
-      return null;
+    } else if (result.outcome === "failed") {
+      setError(result.error);
     }
-  }, [path]);
+  }, [load, path]);
 
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
-    if (!keepPrevious) setData(null);
-    const tick = async () => {
-      const next = await reload();
-      if (!cancelled && next && pollRef.current?.(next)) timer = setTimeout(tick, pollMs);
+    setError(null);
+    if (!keepPrevious) {
+      shownRef.current = null;
+      setShown(null);
+    }
+    const keepPolling = () => {
+      const latest = shownRef.current;
+      return !cancelled && latest?.path === path && Boolean(pollRef.current?.(latest.data));
     };
-    tick();
+    const load = async (first?: boolean) => {
+      if (!first && !keepPolling()) return;
+      await reload();
+      if (keepPolling()) timer = setTimeout(load, pollMs);
+    };
+    load(true);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [reload, pollMs, keepPrevious]);
+  }, [reload, path, pollMs, keepPrevious]);
 
-  return { data, error, reload, setData };
+  return { data: shown?.data ?? null, current: shown?.path === path, error, reload };
 }
 
 export function timeAgo(ms: number): string {

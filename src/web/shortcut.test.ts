@@ -29,6 +29,14 @@ describe("shortcutKey", () => {
     ).toBeNull();
   });
 
+  it("leaves the swipe slider its own keys and answers the others", () => {
+    const slider = { tagName: "INPUT", type: "range" } as unknown as EventTarget;
+    expect(shortcutKey(press("ArrowRight", { target: slider }))).toBeNull();
+    expect(shortcutKey(press("Home", { target: slider }))).toBeNull();
+    expect(shortcutKey(press("a", { target: slider }))).toBe("a");
+    expect(shortcutKey(press("1", { target: slider }))).toBe("1");
+  });
+
   it("leaves browser commands and handled keys alone", () => {
     expect(shortcutKey(press("r", { metaKey: true }))).toBeNull();
     expect(shortcutKey(press("r", { ctrlKey: true }))).toBeNull();

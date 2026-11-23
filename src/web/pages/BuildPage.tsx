@@ -21,6 +21,14 @@ import { SnapshotList } from "../components/SnapshotList";
 import { Tabs } from "../components/Tabs";
 import { Lede, Muted } from "../components/Text";
 import { type Review, Viewer } from "../components/Viewer";
+import {
+  failureMessage,
+  type ReviewFailures,
+  type ReviewTarget,
+  reviewFailed,
+  reviewSaved,
+  unsettled,
+} from "../review-failures";
 import { groupByTitle, matchesSnapshot, snapshotsIn } from "../snapshot-search";
 import { useSearchParam } from "../url";
 import styles from "./BuildPage.module.css";
@@ -69,26 +77,30 @@ function Progress({ done, total }: { done: number; total: number }) {
   );
 }
 
-type ReviewAction = (snapshotIds: number[] | undefined, value: Review) => Promise<void>;
+type ReviewAction = (target: ReviewTarget, value: Review) => Promise<void>;
 
-function useReview(id: string, reload: () => Promise<unknown>) {
-  const [actionError, setActionError] = useState<string | null>(null);
+/** A failure stays until a review of the same snapshots is saved, so that moving on does not hide it. */
+function useReview(id: string, reload: () => Promise<unknown>, data: BuildDetail | null) {
+  const [failures, setFailures] = useState<ReviewFailures>(new Map());
+  const [reason, setReason] = useState("");
   const review: ReviewAction = useCallback(
-    async (snapshotIds, value) => {
-      setActionError(null);
+    async (target, value) => {
       try {
         await api(`/api/builds/${id}/review`, {
           method: "POST",
-          body: { snapshotIds, review: value },
+          body: { snapshotIds: target.snapshotIds, review: value },
         });
+        setFailures((current) => reviewSaved(current, target));
         await reload();
       } catch (err) {
-        setActionError(err instanceof Error ? err.message : "The review was not saved.");
+        setReason(err instanceof Error ? err.message : String(err));
+        setFailures((current) => reviewFailed(current, target, value));
       }
     },
     [id, reload],
   );
-  return { review, actionError };
+  const shown = data ? unsettled(failures, data.snapshots, data.counts.unreviewed) : failures;
+  return { review, actionError: failureMessage(shown, reason) };
 }
 
 function BuildHead({
@@ -126,7 +138,7 @@ function BuildHead({
               Open Storybook
             </ButtonLink>
             {reviewable && counts.unreviewed > 0 && (
-              <Button variant="accept" onClick={() => review(undefined, "accepted")}>
+              <Button variant="accept" onClick={() => review({ label: "Accept all" }, "accepted")}>
                 Accept all {counts.unreviewed} remaining
               </Button>
             )}
@@ -206,16 +218,16 @@ function useViewer(snapshots: Snapshot[], visible: Snapshot[]) {
 }
 
 export function BuildPage({ id, readOnly = false }: { id: string; readOnly?: boolean }) {
-  const { data, error, reload } = useResource<BuildDetail>(buildPath(id, readOnly), (d) =>
+  const { data, current, error, reload } = useResource<BuildDetail>(buildPath(id, readOnly), (d) =>
     inProgress(d.build.status),
   );
-  const { review, actionError } = useReview(id, reload);
+  const { review, actionError } = useReview(id, reload, data);
   const snapshots = data?.snapshots ?? [];
   const filter = useSnapshotFilter(snapshots);
   const { visible } = filter;
   const viewer = useViewer(snapshots, visible);
 
-  if (error) {
+  if (error && !current) {
     return (
       <Page>
         <ErrorNote>{error.message}</ErrorNote>
@@ -226,6 +238,7 @@ export function BuildPage({ id, readOnly = false }: { id: string; readOnly?: boo
   const { build } = data;
   const reviewable = !readOnly && ["pending", "accepted", "rejected"].includes(build.status);
   const open = viewer.snapshot;
+  const notice = actionError ?? (error ? `Could not refresh this build: ${error.message}` : null);
   const imageUrl = (snapshotId: number, kind: ImageKind) => imagePath(build.id, snapshotId, kind, readOnly);
   const thumbUrl = (s: Snapshot) => {
     if (s.image) return imageUrl(s.id, "current");
@@ -235,7 +248,7 @@ export function BuildPage({ id, readOnly = false }: { id: string; readOnly?: boo
   return (
     <Page>
       <BuildHead data={data} readOnly={readOnly} reviewable={reviewable} review={review} />
-      <BuildNotes data={data} actionError={actionError} />
+      <BuildNotes data={data} actionError={notice} />
 
       <SnapshotFilters filter={filter} />
 
@@ -249,8 +262,10 @@ export function BuildPage({ id, readOnly = false }: { id: string; readOnly?: boo
           canReview={reviewable}
           onNavigate={viewer.navigate}
           onClose={viewer.close}
-          error={actionError}
-          onReview={(value) => review([open.id], value)}
+          error={notice}
+          onReview={(value) =>
+            review({ snapshotIds: [open.id], label: `${open.name} (${open.viewport}px)` }, value)
+          }
         />
       )}
     </Page>

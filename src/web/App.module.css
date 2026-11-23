@@ -27,3 +27,7 @@
 .spacer {
   flex: 1;
 }
+
+.notice {
+  padding: 12px 24px 0;
+}

@@ -269,7 +269,7 @@ export function Viewer(props: {
         </div>
       )}
       <div className={styles.stage}>
-        <Stage snapshot={s} mode={mode} imageUrl={imageUrl} />
+        <Stage key={s.id} snapshot={s} mode={mode} imageUrl={imageUrl} />
       </div>
       <footer className={styles.foot}>
         {s.reviewedBy ? `${s.review === "accepted" ? "Accepted" : "Rejected"} by ${s.reviewedBy}. ` : ""}

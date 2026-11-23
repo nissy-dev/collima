@@ -70,3 +70,7 @@
     order: -1;
   }
 }
+
+.busy {
+  opacity: 0.5;
+}

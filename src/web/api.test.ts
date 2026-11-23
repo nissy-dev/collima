@@ -5,6 +5,7 @@ import {
   buildPath,
   imagePath,
   inProgress,
+  latestLoader,
   projectPath,
   SIGNED_OUT_EVENT,
   storybookPath,
@@ -70,6 +71,37 @@ describe("inProgress", () => {
       false,
       false,
     ]);
+  });
+});
+
+describe("latestLoader", () => {
+  function deferred() {
+    const pending = new Map<string, { resolve: (v: string) => void; reject: (e: unknown) => void }>();
+    const load = (path: string) =>
+      new Promise<string>((resolve, reject) => pending.set(path, { resolve, reject }));
+    return { load, pending };
+  }
+
+  it("drops a response that arrives after a newer request was made", async () => {
+    const { load, pending } = deferred();
+    const loader = latestLoader(load);
+    const older = loader("/before-review");
+    const newer = loader("/after-review");
+    pending.get("/after-review")?.resolve("reviewed");
+    pending.get("/before-review")?.resolve("stale");
+    expect(await newer).toEqual({ outcome: "loaded", data: "reviewed" });
+    expect(await older).toEqual({ outcome: "superseded" });
+  });
+
+  it("reports the failure of the newest request only", async () => {
+    const { load, pending } = deferred();
+    const loader = latestLoader(load);
+    const older = loader("/a");
+    const newer = loader("/b");
+    pending.get("/a")?.reject(new ApiError(503, "Unavailable"));
+    pending.get("/b")?.reject(new ApiError(500, "Broken"));
+    expect(await older).toEqual({ outcome: "superseded" });
+    expect(await newer).toMatchObject({ outcome: "failed", error: { status: 500, message: "Broken" } });
   });
 });
 
