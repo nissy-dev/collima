@@ -1,7 +1,20 @@
 # collima
 
-A review site for Storybook visual regression tests that runs entirely in your own Cloudflare account.
-CI uploads a built Storybook; the service takes the screenshots, compares them with a baseline, and lets you review and accept the differences in the browser.
+**Visual regression testing for Storybook that costs a few dollars a month, runs in your own Cloudflare
+account, and works with your coding agents over MCP.**
+
+CI uploads your built Storybook. collima screenshots every story in a real browser, compares each one
+with the baseline, and shows what changed so that you can accept or reject it, and reports the result
+on the pull request.
+
+- **Pay for browser time, not per snapshot.** About $5 a month for 35,000 snapshots and about $17 for
+  500,000, on Workers Paid ([estimate](docs/guide/cost-and-limits.md)). Daily budgets keep a mistake
+  from turning into a bill.
+- **Built for AI agents.** The deployment is an MCP server: Claude Code and other agents can find the
+  build of their branch, see which stories changed and look at the screenshots and diffs themselves
+  ([MCP](docs/guide/mcp.md)).
+- **Yours to run.** Deploy with one button. Screenshots, Storybooks and reviews stay in your own R2
+  and D1, with no third-party service in between.
 
 https://github.com/user-attachments/assets/c4ee111a-e0d4-4a2a-bf8c-5480d4986cc8
 
