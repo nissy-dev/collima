@@ -150,7 +150,7 @@ pnpm dev                # in another terminal: start collima, create a project, 
 VRT_URL=http://localhost:5173 VRT_TOKEN=vrt_... pnpm vrt   # build the Storybook and upload it
 ```
 
-CI (`.github/workflows/ci.yml`) does the same against a deployed collima once the repository variable `VRT_URL` and the secret `VRT_TOKEN` are set.
+CI (`.github/workflows/ci.yml`) does the same on pull requests from this repository, against the public demo with the secret `DEMO_VRT_TOKEN`. On `main`, the **Demo** workflow uploads the Storybook after it deploys.
 
 ## License
 

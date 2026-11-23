@@ -37,14 +37,12 @@ jobs:
 
   vrt:
     name: Visual tests of the review UI
+    # main is uploaded by the Demo workflow after it deploys.
     if: >-
       github.repository == 'nissy-dev/collima' &&
-      (github.event_name == 'push' ||
-      github.event.pull_request.head.repo.full_name == 'nissy-dev/collima')
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == 'nissy-dev/collima'
     runs-on: ubuntu-latest
-    concurrency:
-      group: ${{ github.ref == 'refs/heads/main' && 'collima-demo-main-writer' || github.ref }}
-      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write # Bind the Storybook upload to this GitHub Actions run.

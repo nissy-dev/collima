@@ -39,12 +39,13 @@ const BUILT = {
 };
 
 describe("demo deployment", () => {
-  it("serializes main visual uploads with demo deployments", () => {
+  it("leaves main uploads to the demo deployment, so CI never queues behind it and gets cancelled", () => {
     expect(workflow("demo")).toContain("group: collima-demo-main-writer");
     expect(workflow("demo")).toMatch(/id-token: write/);
-    expect(workflow("ci")).toMatch(
-      /vrt:\n(?:.*\n)*?\s+concurrency:\n\s+group: \$\{\{ github\.ref == 'refs\/heads\/main' && 'collima-demo-main-writer' \|\| github\.ref \}\}\n\s+cancel-in-progress: false/,
-    );
+    const vrtJob = workflow("ci").split(/\n {2}vrt:\n/)[1] ?? "";
+    expect(vrtJob).toContain("github.event_name == 'pull_request'");
+    expect(vrtJob).not.toContain("github.event_name == 'push'");
+    expect(workflow("ci")).not.toContain("collima-demo-main-writer");
   });
 
   it("uploads both viewports and a pending visual-difference example", () => {
