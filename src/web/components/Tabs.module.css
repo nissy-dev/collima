@@ -17,7 +17,7 @@
 
 .tab[aria-selected="true"] {
   color: var(--ink);
-  border-bottom-color: var(--ink);
+  border-bottom-color: var(--accent);
   font-weight: 600;
 }
 

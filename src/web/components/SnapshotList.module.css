@@ -17,7 +17,7 @@
 
 .row:hover,
 .group:hover {
-  background: color-mix(in srgb, var(--table) 50%, var(--paper));
+  background: var(--accent-soft);
 }
 
 .row:focus-visible,

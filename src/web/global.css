@@ -1,15 +1,19 @@
 :root {
-  --table: #e4e6e9;
-  --paper: #ffffff;
-  --ink: #171a1f;
-  --ink-soft: #5b626c;
-  --line: #cfd3d8;
+  --table: #f6f0e8;
+  --paper: #fffdf9;
+  --ink: #2b211a;
+  --ink-soft: #75685d;
+  --line: #e7dccd;
+  --accent: #b4501f;
+  --accent-soft: #fbeadd;
+  --on-accent: #ffffff;
   --diff: #e01aa8;
-  --accept: #177245;
-  --reject: #b8322a;
+  --accept: #2e7d4f;
+  --reject: #b4233c;
   --wait: #8a5a00;
-  --focus: #1f5fd1;
-  --radius: 6px;
+  --focus: var(--accent);
+  --shadow: 0 1px 2px rgb(87 56 28 / 0.06), 0 2px 8px rgb(87 56 28 / 0.05);
+  --radius: 10px;
   font-family: "Avenir Next", "Segoe UI", "Helvetica Neue", "Hiragino Sans", sans-serif;
   font-size: 15px;
   line-height: 1.45;
@@ -19,15 +23,18 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --table: #24272b;
-    --paper: #17191c;
-    --ink: #eceef1;
-    --ink-soft: #a3aab4;
-    --line: #3a3f46;
-    --accept: #4cc38a;
-    --reject: #f0776d;
+    --table: #1f1a16;
+    --paper: #28211b;
+    --ink: #f3ece4;
+    --ink-soft: #b5a99c;
+    --line: #40362d;
+    --accent: #f08a54;
+    --accent-soft: #3b2a1f;
+    --on-accent: #1f1a16;
+    --accept: #5fc98f;
+    --reject: #f2788a;
     --wait: #e2b04a;
-    --focus: #7aa7ff;
+    --shadow: none;
   }
 }
 
