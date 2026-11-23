@@ -45,7 +45,8 @@ The service also avoids captures that are not needed:
   viewports, as an earlier build, it copies that build's screenshots without capturing them (re-runs,
   or the default-branch build right after a merge).
 - **Outdated builds are stopped.** A new build on a branch stops an older one that is still running on
-  the same branch.
+  the same branch. On the default branch, a pull request from a fork's `main` and a push do not stop
+  each other.
 - **Browsers are never left open.** They are closed when a build is done, and close themselves after a
   minute if that is missed.
 

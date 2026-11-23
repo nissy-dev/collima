@@ -3,8 +3,8 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { readdir, readFile, stat } from "node:fs/promises";
-import { join, relative, sep } from "node:path";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { dirname, join, relative, sep } from "node:path";
 import { parseArgs } from "node:util";
 
 const HELP = `Usage: vrt upload <storybook-dir> [options]
@@ -23,7 +23,13 @@ Options (each falls back to the environment variable in brackets):
 
 Behind Cloudflare Access, set CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET (service token).
 
-Exit codes: 0 no changes (or accepted), 1 changes need review or were rejected, 2 build failed.`;
+Exit codes: 0 no changes (or accepted), 1 changes need review, were rejected or a newer build of the branch
+replaced this one, 2 build failed.`;
+
+/** Long enough for the largest file over a slow link; a stalled connection would otherwise hold CI for minutes. */
+const REQUEST_TIMEOUT_MS = 120_000;
+const ACCESS_HINT =
+  "Behind Cloudflare Access, set CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET to a service token.";
 
 function fail(message) {
   console.error(`vrt: ${message}`);
@@ -38,30 +44,118 @@ function git(...args) {
   }
 }
 
-function detectGit() {
-  const env = process.env;
-  let event = {};
-  if (env.GITHUB_EVENT_PATH) {
-    try {
-      event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
-    } catch {}
+/**
+ * Events whose GITHUB_REF_NAME and GITHUB_SHA are the code being built. Others, such as issue_comment, run on
+ * the default branch whatever they build, and would make a pull request's Storybook the baseline.
+ */
+const EVENTS_ON_BUILT_REF = new Set([
+  "push",
+  "pull_request",
+  "pull_request_target",
+  "merge_group",
+  "workflow_dispatch",
+  "schedule",
+]);
+
+function readEvent(path) {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return null;
   }
-  const pr = event.pull_request;
+}
+
+/** GitHub lists every open pull request whose head branch or commit matches, so only the run's own counts. */
+const isRunOf = (run, pr) =>
+  pr.head?.sha === run.head_sha && (!run.head_repository?.id || pr.head?.repo?.id === run.head_repository.id);
+
+function fromWorkflowRun(run = {}) {
+  const pr = run.pull_requests?.find((candidate) => isRunOf(run, candidate));
+  // GitHub lists no pull request for a run from a fork, so its branch name says nothing about the target.
+  const known = String(run.event).startsWith("pull_request")
+    ? Boolean(pr)
+    : EVENTS_ON_BUILT_REF.has(run.event);
+  const queued = fromQueueBranch(run.head_branch);
   return {
-    // On pull_request events GITHUB_SHA is a throwaway merge commit; statuses must go on the head.
-    commit: pr?.head?.sha || env.GITHUB_SHA || git("rev-parse", "HEAD"),
-    branch: env.GITHUB_HEAD_REF || env.GITHUB_REF_NAME || git("rev-parse", "--abbrev-ref", "HEAD"),
-    pr: pr?.number,
-    baseBranch: env.GITHUB_BASE_REF || undefined,
-    message: pr?.title || event.head_commit?.message || git("log", "-1", "--pretty=%s"),
+    commit: known ? run.head_sha : undefined,
+    branch: known ? run.head_branch : undefined,
+    pr: pr?.number ?? queued.pr,
+    baseBranch: pr?.base?.ref ?? queued.baseBranch,
+    message: run.display_title,
   };
 }
 
-async function listFiles(dir) {
+/** A merge queue names its branch gh-readonly-queue/<base>/pr-<number>-<sha>; the pull request carries the reviews. */
+function fromQueueBranch(branch) {
+  const [, base, pr] = (branch ?? "").match(/gh-readonly-queue\/(.+)\/pr-(\d+)-[0-9a-f]+$/) ?? [];
+  return { pr: pr ? Number(pr) : undefined, baseBranch: base };
+}
+
+function pullRequestOf(env, event) {
+  const pr = event.pull_request;
+  if (event.merge_group && !pr) return fromQueueBranch(event.merge_group.head_ref);
+  return {
+    pr: pr?.number,
+    head: pr?.head?.sha,
+    title: pr?.title,
+    baseBranch: env.GITHUB_BASE_REF || undefined,
+  };
+}
+
+function fromGitHub(env, event) {
+  if (env.GITHUB_EVENT_NAME === "workflow_run") return fromWorkflowRun(event.workflow_run);
+  const onBuiltRef = !env.GITHUB_EVENT_NAME || EVENTS_ON_BUILT_REF.has(env.GITHUB_EVENT_NAME);
+  const change = pullRequestOf(env, event);
+  return {
+    // On pull_request events GITHUB_SHA is a throwaway merge commit; statuses must go on the head.
+    commit: change.head || (onBuiltRef ? env.GITHUB_SHA : undefined),
+    branch: env.GITHUB_HEAD_REF || (onBuiltRef ? env.GITHUB_REF_NAME : undefined),
+    pr: change.pr,
+    baseBranch: change.baseBranch,
+    message: change.title || event.head_commit?.message,
+  };
+}
+
+function detectGit() {
+  const env = process.env;
+  const inActions = Boolean(env.GITHUB_EVENT_NAME);
+  const event = env.GITHUB_EVENT_PATH ? readEvent(env.GITHUB_EVENT_PATH) : inActions ? null : {};
+  // Without the event, a pull request looks like a push of its head branch, which may be the default branch.
+  const fromCi = inActions && !event ? {} : fromGitHub(env, event ?? {});
+  const checkedOut = git("rev-parse", "HEAD");
+  // pull_request_target checks out the base by default: its Storybook is not the pull request's.
+  const wrongCheckout =
+    env.GITHUB_EVENT_NAME === "pull_request_target" &&
+    Boolean(checkedOut && fromCi.commit) &&
+    checkedOut !== fromCi.commit;
+  return {
+    ...fromCi,
+    wrongCheckout: wrongCheckout ? checkedOut : undefined,
+    commit: fromCi.commit || checkedOut,
+    branch: fromCi.branch || (inActions ? undefined : git("rev-parse", "--abbrev-ref", "HEAD")),
+    message: fromCi.message || git("log", "-1", "--pretty=%s"),
+  };
+}
+
+/** Every directory above the Storybook, so that a link up the tree is not followed into the repository. */
+function parentsOf(real) {
+  const parents = new Set();
+  for (let dir = dirname(real); !parents.has(dir); dir = dirname(dir)) parents.add(dir);
+  return parents;
+}
+
+/** Follows symbolic links to files and directories, which readdir's recursive mode does not on every Node. */
+async function listFiles(dir, ancestors) {
+  const real = await realpath(dir);
+  if (ancestors.has(real)) return [];
+  const inside = new Set(ancestors).add(real);
   const out = [];
-  for (const entry of await readdir(dir, { withFileTypes: true, recursive: true })) {
-    const path = join(entry.parentPath, entry.name);
-    if (entry.isFile() || (entry.isSymbolicLink() && (await stat(path)).isFile())) out.push(path);
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    const target = entry.isSymbolicLink() ? await stat(path).catch(() => null) : entry;
+    if (!target) console.warn(`vrt: skipping ${path}, a link to nothing`);
+    else if (target.isDirectory()) out.push(...(await listFiles(path, inside)));
+    else if (target.isFile()) out.push(path);
   }
   return out;
 }
@@ -110,7 +204,15 @@ function buildMeta(values) {
   const detected = detectGit();
   const branch = values.branch || detected.branch;
   const commit = values.commit || detected.commit;
-  if (!branch || !commit) fail("Could not detect the branch and commit. Pass --branch and --commit.");
+  if (detected.wrongCheckout && !values.commit) {
+    fail(
+      `The checked-out commit ${detected.wrongCheckout} is not the pull request's head ${commit}. Check out the ` +
+        "head before building the Storybook, or pass --commit.",
+    );
+  }
+  if (!branch || !commit) {
+    fail("Could not detect the branch and commit. Pass --branch and --commit, and --pr for a pull request.");
+  }
   return {
     branch,
     commit,
@@ -132,7 +234,16 @@ function requestHeaders(token) {
 
 async function attempt(url, path, init) {
   try {
-    const res = await fetch(`${url}/api/ci${path}`, init);
+    const res = await fetch(`${url}/api/ci${path}`, {
+      ...init,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      // Following a redirect would hand the Access service token to whatever host it points to.
+      redirect: "manual",
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const to = res.headers.get("location") ?? "another page";
+      return { error: new Error(`${url} redirected to ${to}. ${ACCESS_HINT}`), retry: false };
+    }
     const text = await res.text();
     const retry = res.status >= 500 || res.status === 429;
     let data;
@@ -141,8 +252,7 @@ async function attempt(url, path, init) {
     } catch {
       return {
         error: new Error(
-          `Unexpected response (HTTP ${res.status}). Is ${url} a collima deployment? Behind Cloudflare ` +
-            "Access, set CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET to a service token.",
+          `Unexpected response (HTTP ${res.status}). Is ${url} a collima deployment? ${ACCESS_HINT}`,
         ),
         retry,
       };
@@ -175,7 +285,7 @@ function createClient(url, token) {
 async function describeFiles(dir) {
   const files = [];
   const byHash = new Map();
-  for (const path of await listFiles(dir)) {
+  for (const path of await listFiles(dir, parentsOf(await realpath(dir)))) {
     const bytes = await readFile(path);
     const hash = createHash("sha256").update(bytes).digest("hex");
     files.push({ path: relative(dir, path).split(sep).join("/"), hash, size: bytes.length });
@@ -203,6 +313,10 @@ function report(state, exitZeroOnChanges) {
   console.log(
     `${c.total} snapshots: ${c.changed} changed, ${c.new} new, ${c.removed} removed, ${c.error} errors`,
   );
+  if (state.superseded) {
+    console.log(`${state.error}, whose run reports the result.`);
+    process.exit(exitZeroOnChanges ? 0 : 1);
+  }
   if (state.status === "failed") fail(state.error || "The build failed.");
   if (state.status === "passed" || state.status === "accepted") return;
   console.log(`Changes need review: ${state.url}`);

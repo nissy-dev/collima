@@ -14,6 +14,7 @@ import {
   solid,
   storybook,
   type TestEnv,
+  upload,
 } from "./helpers";
 
 installFakeCapture();
@@ -93,6 +94,52 @@ describe("retention and the Storybooks of the builds it keeps", () => {
     await runWorkflow(t, created.id);
     expect((await detail(t, cookie, created.id)).build).toMatchObject({ error: null, status: "accepted" });
   });
+
+  it("keeps the default-branch build that a build still capturing will compare with", async () => {
+    const old = await build(t, token, storybook({ "a--a": {} }, { v: "1" }), { branch: "main" });
+    await t.env.DB.prepare("UPDATE builds SET created_at = ? WHERE id = ?")
+      .bind(Date.now() - 40 * DAY, old)
+      .run();
+    const pr = await upload(t, token, storybook({ "a--a": {} }, { v: "2" }), {
+      branch: "feature",
+      pr: 5,
+      commit: "bbbb222",
+    });
+    await build(t, token, storybook({ "a--a": {} }, { v: "3" }), { branch: "main", commit: "cccc333" });
+
+    await cleanup(t.env, Date.now());
+    await runWorkflow(t, pr.id);
+    expect((await detail(t, cookie, pr.id)).build).toMatchObject({ baselineBuildId: old, status: "passed" });
+  });
+
+  it("forgets a file that an upload stored again while the run deleted it, so the next upload sends it", async () => {
+    const files = storybook({ "a--a": {} });
+    await build(t, token, files, { branch: "feature" });
+    await t.env.DB.prepare("DELETE FROM builds").run();
+    await t.env.DB.prepare("UPDATE files SET last_used_at = ?")
+      .bind(Date.now() - 40 * DAY)
+      .run();
+
+    const bucket = t.env.BUCKET;
+    const racing = Object.create(bucket) as R2Bucket;
+    let raced = false;
+    racing.delete = async (objectKeys: string | string[]) => {
+      if (!raced) {
+        raced = true;
+        t.env.BUCKET = bucket;
+        await upload(t, token, files, { branch: "feature", commit: "bbbb222" });
+        t.env.BUCKET = racing;
+      }
+      return bucket.delete(objectKeys);
+    };
+    t.env.BUCKET = racing;
+    await cleanup(t.env, Date.now());
+    t.env.BUCKET = bucket;
+    expect(raced).toBe(true);
+
+    const next = await build(t, token, files, { branch: "feature", commit: "cccc333" });
+    expect((await detail(t, cookie, next)).build).toMatchObject({ error: null });
+  });
 });
 
 describe("finalize when Workflows cannot start the capture", () => {
@@ -130,6 +177,32 @@ describe("finalize when Workflows cannot start the capture", () => {
     expect(await t.env.DB.prepare("SELECT status FROM builds WHERE id = ?").bind(id).first()).toEqual({
       status: "uploading",
     });
+    expect((await call(t, `/api/ci/builds/${id}/finalize`, { method: "POST", token })).status).toBe(200);
+    expect(t.startedWorkflows).toEqual([id]);
+  });
+
+  it("hands the build back to finalize when stopping older builds fails after it was claimed", async () => {
+    const db = t.env.DB;
+    let failed = false;
+    t.env.DB = new Proxy(db, {
+      get(target, prop) {
+        const value = Reflect.get(target, prop);
+        if (prop !== "prepare") return typeof value === "function" ? value.bind(target) : value;
+        return (sql: string) => {
+          if (!failed && sql.includes("SET status = 'failed', error = ?1, finished_at = ?2")) {
+            failed = true;
+            throw new Error("D1_ERROR: transient");
+          }
+          return target.prepare(sql);
+        };
+      },
+    });
+    const id = await declared();
+    const first = await call(t, `/api/ci/builds/${id}/finalize`, { method: "POST", token });
+    t.env.DB = db;
+
+    expect(failed).toBe(true);
+    expect(first.status).toBe(500);
     expect((await call(t, `/api/ci/builds/${id}/finalize`, { method: "POST", token })).status).toBe(200);
     expect(t.startedWorkflows).toEqual([id]);
   });

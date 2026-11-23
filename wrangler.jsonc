@@ -26,7 +26,7 @@
   "browser": { "binding": "BROWSER" },
 
   // Daily retention run (03:00 UTC): deletes old builds with their images, and unused Storybook files.
-  "triggers": { "crons": ["0 3 * * *"] },
+  "triggers": { "crons": ["17 * * * *"] },
 
   "workflows": [
     {

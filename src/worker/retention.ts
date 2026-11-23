@@ -1,3 +1,4 @@
+import { baselineOf, freshSince } from "./baseline";
 import type { Env } from "./env";
 import { DAY_MS, limits } from "./limits";
 import { getManifest, keys } from "./storage";
@@ -9,23 +10,29 @@ const R2_MAX_KEYS_PER_DELETE = 1000;
 
 /**
  * Builds the run deletes, by the rules in docs/design/0001-per-build-images.md. The default branch keeps
- * its newest good build; other branches keep the two newest commits and their newest good build, and
- * go once idle. A build that a build in progress reads is never picked.
+ * its newest good build. On other branches, each pull request and the pushes count apart, since forks share
+ * branch names and a long-lived branch opens many pull requests: each keeps its two newest commits and its
+ * newest good build, and goes once it has had no build for BRANCH_IDLE_DAYS. A pull request from a branch
+ * named like the default branch (a fork's main) follows these rules, not the default branch's.
+ * A build that a build in progress reads or would compare with is never picked. spec/baselines.ts models
+ * the rules.
  */
 const EXPIRED = `
 WITH commit_rank AS (
-  SELECT project_id, branch, commit_sha,
-         ROW_NUMBER() OVER (PARTITION BY project_id, branch ORDER BY MAX(created_at) DESC) AS rnk
+  SELECT project_id, branch, COALESCE(pr_number, 0) AS pr, commit_sha,
+         ROW_NUMBER() OVER (PARTITION BY project_id, branch, COALESCE(pr_number, 0) ORDER BY MAX(created_at) DESC)
+           AS rnk
   FROM builds
-  GROUP BY project_id, branch, commit_sha
+  GROUP BY project_id, branch, COALESCE(pr_number, 0), commit_sha
 ),
-branch_activity AS (
-  SELECT project_id, branch, MAX(created_at) AS last_at FROM builds GROUP BY project_id, branch
+change_activity AS (
+  SELECT project_id, branch, COALESCE(pr_number, 0) AS pr, MAX(created_at) AS last_at
+  FROM builds GROUP BY project_id, branch, COALESCE(pr_number, 0)
 ),
 newest_good AS (
-  SELECT project_id, branch, MAX(number) AS number
+  SELECT project_id, branch, COALESCE(pr_number, 0) AS pr, MAX(number) AS number
   FROM builds WHERE status IN ('passed', 'accepted')
-  GROUP BY project_id, branch
+  GROUP BY project_id, branch, COALESCE(pr_number, 0)
 ),
 in_use AS (
   SELECT id FROM builds WHERE status IN ('capturing', 'comparing')
@@ -35,20 +42,25 @@ in_use AS (
     JOIN snapshots src ON src.id = s.copy_from
     JOIN builds x ON x.id = s.build_id
     WHERE x.status IN ('capturing', 'comparing')
+  UNION SELECT id FROM (
+    SELECT ${baselineOf("x", "?4")} AS id FROM builds x WHERE x.status IN ('uploading', 'capturing')
+  ) WHERE id IS NOT NULL
 )
 SELECT b.id FROM builds b
 JOIN projects p ON p.id = b.project_id
-LEFT JOIN commit_rank c ON c.project_id = b.project_id AND c.branch = b.branch AND c.commit_sha = b.commit_sha
-LEFT JOIN branch_activity a ON a.project_id = b.project_id AND a.branch = b.branch
-LEFT JOIN newest_good g ON g.project_id = b.project_id AND g.branch = b.branch AND g.number = b.number
+LEFT JOIN commit_rank c ON c.project_id = b.project_id AND c.branch = b.branch
+  AND c.pr = COALESCE(b.pr_number, 0) AND c.commit_sha = b.commit_sha
+LEFT JOIN change_activity ca ON ca.project_id = b.project_id AND ca.branch = b.branch
+  AND ca.pr = COALESCE(b.pr_number, 0)
+LEFT JOIN newest_good g ON g.project_id = b.project_id AND g.branch = b.branch
+  AND g.pr = COALESCE(b.pr_number, 0) AND g.number = b.number
 WHERE b.id NOT IN (SELECT id FROM in_use)
   AND (
-    (b.branch = p.default_branch AND b.created_at < ?1 AND g.number IS NULL)
-    OR (b.branch != p.default_branch AND (a.last_at < ?2 OR (c.rnk > 2 AND g.number IS NULL)))
+    (b.branch = p.default_branch AND b.pr_number IS NULL AND b.created_at < ?1 AND g.number IS NULL)
+    OR (NOT (b.branch = p.default_branch AND b.pr_number IS NULL)
+      AND (ca.last_at < ?2 OR (c.rnk > 2 AND g.number IS NULL)))
     OR (b.status = 'uploading' AND b.created_at < ?3)
-  )
-ORDER BY b.created_at
-LIMIT ?4`;
+  )`;
 
 async function deleteKeys(env: Env, objectKeys: string[]): Promise<void> {
   for (let i = 0; i < objectKeys.length; i += R2_MAX_KEYS_PER_DELETE) {
@@ -69,17 +81,31 @@ async function listKeys(env: Env, prefix: string): Promise<string[]> {
 
 export async function cleanup(env: Env, nowMs = Date.now()) {
   const { retentionDays, branchIdleDays } = limits(env);
-  const { results: expired } = await env.DB.prepare(EXPIRED)
-    .bind(nowMs - retentionDays * DAY_MS, nowMs - branchIdleDays * DAY_MS, nowMs - DAY_MS, MAX_BUILDS_PER_RUN)
+  const rules = [
+    nowMs - retentionDays * DAY_MS,
+    nowMs - branchIdleDays * DAY_MS,
+    nowMs - DAY_MS,
+    freshSince(nowMs, branchIdleDays),
+  ];
+  const { results: picked } = await env.DB.prepare(`${EXPIRED} ORDER BY b.created_at LIMIT ?5`)
+    .bind(...rules, MAX_BUILDS_PER_RUN)
     .all<{ id: string }>();
 
+  let builds = 0;
   let objects = 0;
-  for (const build of expired) {
+  for (const build of picked) {
+    // The rules are checked again: a build may have started using this one since it was picked.
+    // snapshots.build_id references this row ON DELETE CASCADE.
+    const deleted = await env.DB.prepare(
+      `DELETE FROM builds WHERE id = ?5 AND id IN (${EXPIRED}) RETURNING id`,
+    )
+      .bind(...rules, build.id)
+      .first();
+    if (!deleted) continue;
     const buildKeys = await listKeys(env, keys.buildPrefix(build.id));
     await deleteKeys(env, buildKeys);
+    builds++;
     objects += buildKeys.length;
-    // snapshots.build_id references this row ON DELETE CASCADE.
-    await env.DB.prepare("DELETE FROM builds WHERE id = ?").bind(build.id).run();
   }
 
   const cutoff = nowMs - retentionDays * DAY_MS;
@@ -89,7 +115,7 @@ export async function cleanup(env: Env, nowMs = Date.now()) {
     .bind(new Date(nowMs - 90 * DAY_MS).toISOString().slice(0, 10))
     .run();
 
-  return { builds: expired.length, objects, files };
+  return { builds, objects, files };
 }
 
 /**
@@ -114,7 +140,11 @@ async function refreshFilesOfOldBuilds(env: Env, cutoff: number, nowMs: number):
   return true;
 }
 
-/** The row goes first, in one statement that rechecks the age, so a file an upload just refreshed stays. */
+/**
+ * The row goes first, in one statement that rechecks the age, so a file an upload just refreshed stays. An
+ * upload can store the file again between that and the object's deletion; its row then goes too, so that
+ * the next upload sends the file instead of trusting a row whose object is gone.
+ */
 async function deleteStaleFiles(env: Env, cutoff: number): Promise<number> {
   const { results } = await env.DB.prepare(
     `DELETE FROM files
@@ -128,5 +158,14 @@ async function deleteStaleFiles(env: Env, cutoff: number): Promise<number> {
     env,
     results.map((f) => keys.file(f.project_id, f.hash)),
   );
+  if (results.length > 0) {
+    await env.DB.prepare(
+      `DELETE FROM files WHERE (project_id, hash) IN (
+         SELECT json_extract(value, '$.project_id'), json_extract(value, '$.hash') FROM json_each(?)
+       )`,
+    )
+      .bind(JSON.stringify(results))
+      .run();
+  }
   return results.length;
 }

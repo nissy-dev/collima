@@ -78,6 +78,7 @@ export async function reportToGitHub(
   build: BuildRow,
   counts: Counts,
   url: string,
+  { comment = true }: { comment?: boolean } = {},
 ): Promise<void> {
   if (!env.GITHUB_TOKEN || !project.repo) return;
   const { state, text } = describeBuild(build, counts);
@@ -91,7 +92,7 @@ export async function reportToGitHub(
     if (!res.ok) console.warn("GitHub status failed", res.status, await res.text());
 
     const inProgress = ["uploading", "capturing", "comparing"].includes(build.status);
-    if (!build.pr_number || inProgress) return;
+    if (!comment || !build.pr_number || inProgress) return;
 
     const marker = `<!-- collima:${project.id} -->`;
     const body = commentBody(project, build, counts, url, marker);

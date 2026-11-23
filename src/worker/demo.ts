@@ -83,9 +83,10 @@ export async function latestDemoBuildId(env: Env, branch?: string): Promise<stri
   if (!project) return null;
   const build = await env.DB.prepare(
     `SELECT id FROM builds WHERE project_id = ? AND branch = ? AND status != 'uploading'
+       AND (branch != ? OR pr_number IS NULL)
      ORDER BY number DESC LIMIT 1`,
   )
-    .bind(availability.projectId, branch || project.default_branch)
+    .bind(availability.projectId, branch || project.default_branch, project.default_branch)
     .first<{ id: string }>();
   return build?.id ?? null;
 }

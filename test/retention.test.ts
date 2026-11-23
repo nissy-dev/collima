@@ -22,19 +22,31 @@ interface BuildSeed {
   status: string;
   createdAt: number;
   baselineBuildId?: string;
+  pr?: number;
 }
 
-async function seed(builds: BuildSeed[]) {
-  await t.env.DB.prepare(
-    "INSERT INTO projects (id, name, default_branch, token_hash, created_at) VALUES ('demo', 'demo', 'main', 'h', 0)",
-  ).run();
+async function seed(builds: BuildSeed[], { withProject = true } = {}) {
+  if (withProject) {
+    await t.env.DB.prepare(
+      "INSERT INTO projects (id, name, default_branch, token_hash, created_at) VALUES ('demo', 'demo', 'main', 'h', 0)",
+    ).run();
+  }
   for (const b of builds) {
     await t.env.DB.prepare(
       `INSERT INTO builds (id, project_id, number, branch, commit_sha, base_branch, status, viewports, created_at,
-                           baseline_build_id)
-       VALUES (?, 'demo', ?, ?, ?, 'main', ?, '[1280]', ?, ?)`,
+                           baseline_build_id, pr_number)
+       VALUES (?, 'demo', ?, ?, ?, 'main', ?, '[1280]', ?, ?, ?)`,
     )
-      .bind(b.id, b.number, b.branch, b.commit, b.status, b.createdAt, b.baselineBuildId ?? null)
+      .bind(
+        b.id,
+        b.number,
+        b.branch,
+        b.commit,
+        b.status,
+        b.createdAt,
+        b.baselineBuildId ?? null,
+        b.pr ?? null,
+      )
       .run();
     await t.env.BUCKET.put(keys.manifest(b.id), "{}");
     const row = await t.env.DB.prepare(
@@ -83,6 +95,10 @@ const SCENARIO: BuildSeed[] = [
     status: "uploading",
     createdAt: NOW - 60 * 60 * 1000,
   },
+  // Pull requests from a branch named like the default branch (a fork's main) go once idle, and never
+  // count as the default branch's newest good build.
+  { id: "p1", number: 16, branch: "main", commit: "p-1", status: "accepted", createdAt: ago(10), pr: 5 },
+  { id: "p2", number: 17, branch: "main", commit: "p-2", status: "passed", createdAt: ago(2), pr: 6 },
 ];
 
 const buildIds = async () =>
@@ -105,8 +121,8 @@ describe("cleanup", () => {
 
   it("keeps each default branch's newest good build and each live branch's two newest commits", async () => {
     const result = await cleanup(t.env, NOW);
-    expect(result).toMatchObject({ builds: 5 });
-    expect(await buildIds()).toEqual(["m2", "m3", "f0", "f2", "f3", "b1", "h1", "h2", "run", "u2"]);
+    expect(result).toMatchObject({ builds: 6 });
+    expect(await buildIds()).toEqual(["m2", "m3", "f0", "f2", "f3", "b1", "h1", "h2", "run", "u2", "p2"]);
   });
 
   it("deletes an idle branch, and an upload abandoned for a day", async () => {
@@ -141,8 +157,90 @@ describe("cleanup", () => {
 
   it("follows RETENTION_DAYS for the default branch", async () => {
     const result = await cleanup({ ...t.env, RETENTION_DAYS: "60" } as typeof t.env, NOW);
-    expect(result).toMatchObject({ builds: 4 });
+    expect(result).toMatchObject({ builds: 5 });
     expect(await buildIds()).toContain("m1");
+  });
+
+  it("keeps deleting while a new project's first upload has no default-branch build below it", async () => {
+    await t.env.DB.batch([
+      t.env.DB.prepare(
+        "INSERT INTO projects (id, name, default_branch, token_hash, created_at) VALUES ('fresh', 'fresh', 'main', 'h2', 0)",
+      ),
+      t.env.DB.prepare(
+        `INSERT INTO builds (id, project_id, number, branch, commit_sha, base_branch, status, viewports, created_at)
+         VALUES ('first', 'fresh', 1, 'main', 'x-1', 'main', 'uploading', '[1280]', ?)`,
+      ).bind(NOW - 60 * 60 * 1000),
+    ]);
+    expect(await cleanup(t.env, NOW)).toMatchObject({ builds: 6 });
+  });
+
+  it("keeps the newest good build of each pull request on a branch name that forks share", async () => {
+    await seed(
+      [
+        { id: "k5", number: 20, commit: "k-5", status: "accepted", createdAt: ago(5), pr: 5 },
+        { id: "k6a", number: 21, commit: "k-6a", status: "passed", createdAt: ago(3), pr: 6 },
+        { id: "k6b", number: 22, commit: "k-6b", status: "passed", createdAt: ago(2), pr: 6 },
+        { id: "k6c", number: 23, commit: "k-6c", status: "passed", createdAt: ago(1), pr: 6 },
+      ].map((b) => ({ ...b, branch: "patch-1" })),
+      { withProject: false },
+    );
+    await cleanup(t.env, NOW);
+    expect(await buildIds()).toEqual(expect.arrayContaining(["k5", "k6b", "k6c"]));
+  });
+
+  it("deletes the builds of pull requests merged long ago from a branch still in use", async () => {
+    await seed(
+      [
+        { id: "d100", number: 30, commit: "d-100", status: "accepted", createdAt: ago(60), pr: 100 },
+        { id: "d101", number: 31, commit: "d-101", status: "passed", createdAt: ago(40), pr: 101 },
+        { id: "dpush", number: 32, commit: "d-push", status: "passed", createdAt: ago(0) },
+      ].map((b) => ({ ...b, branch: "develop" })),
+      { withProject: false },
+    );
+    await cleanup(t.env, NOW);
+    const left = await buildIds();
+    expect(left).toContain("dpush");
+    expect(left).not.toContain("d100");
+    expect(left).not.toContain("d101");
+  });
+
+  it("keeps the build an upload in progress compares with, though two newer commits came after it", async () => {
+    const HOUR = 60 * 60 * 1000;
+    await seed(
+      [
+        { id: "q0", number: 40, commit: "q-0", status: "accepted", createdAt: NOW - 5 * HOUR },
+        { id: "q1", number: 41, commit: "q-1", status: "uploading", createdAt: NOW - 4 * HOUR },
+        { id: "q2", number: 42, commit: "q-2", status: "passed", createdAt: NOW - 3 * HOUR },
+      ].map((b) => ({ ...b, branch: "queue", pr: 9 })),
+      { withProject: false },
+    );
+    await cleanup(t.env, NOW);
+    expect(await buildIds()).toEqual(expect.arrayContaining(["q0", "q1", "q2"]));
+  });
+
+  it("keeps a build that finished after the run picked it", async () => {
+    await seed(
+      [
+        { id: "late", number: 50, commit: "l-1", status: "uploading", createdAt: ago(2) },
+        { id: "finished", number: 51, commit: "l-2", status: "uploading", createdAt: ago(2) + 1 },
+      ].map((b) => ({ ...b, branch: "main" })),
+      { withProject: false },
+    );
+    const finishWhileDeleting = new Proxy(t.env.BUCKET, {
+      get(bucket, key) {
+        if (key !== "list") return Reflect.get(bucket, key).bind(bucket);
+        return async (options: R2ListOptions) => {
+          if (options.prefix === keys.buildPrefix("late")) {
+            await t.env.DB.prepare("UPDATE builds SET status = 'passed' WHERE id = 'finished'").run();
+          }
+          return bucket.list(options);
+        };
+      },
+    });
+    await cleanup({ ...t.env, BUCKET: finishWhileDeleting }, NOW);
+    expect(await buildIds()).not.toContain("late");
+    expect(await buildIds()).toContain("finished");
+    expect(await objectsOf("finished")).toHaveLength(2);
   });
 
   it("follows BRANCH_IDLE_DAYS", async () => {

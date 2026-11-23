@@ -8,8 +8,10 @@ description: Writes and maintains the TypeScript state models in spec/ (a TLA+-s
 
 `spec/checker.ts` visits every state a model can reach and reports the shortest trace to a broken
 invariant. `spec/build-lifecycle.ts` models the builds of one branch: CI, the workflow and
-reviewers acting in any order. `test/state-map.test.ts` replays every transition against the real
-Worker and compares the database with the model after each step.
+reviewers acting in any order. `spec/baselines.ts` models the choice of a baseline across branches
+and pull requests (forks, stacked pull requests, the merge queue) together with retention.
+`test/state-map.test.ts` and `test/baselines-replay.test.ts` replay every transition of each
+against the real Worker and compare the database with the model after each step.
 
 ## Change a model
 

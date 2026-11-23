@@ -350,13 +350,24 @@ ci.put("/builds/:id/files/:hash", async (c) => {
   return c.json({ ok: true });
 });
 
+const SUPERSEDED = "Superseded by build #";
+
 async function supersedeOlderBuilds(env: Env, build: BuildRow): Promise<void> {
   const { results } = await env.DB.prepare(
-    `UPDATE builds SET status = 'failed', error = ?, finished_at = ?
-     WHERE project_id = ? AND branch = ? AND number < ? AND status IN ('capturing', 'comparing')
+    `UPDATE builds SET status = 'failed', error = ?1, finished_at = ?2
+     WHERE project_id = ?3 AND branch = ?4 AND number < ?6 AND status IN ('capturing', 'comparing')
+       AND (branch != (SELECT default_branch FROM projects WHERE id = ?3) OR pr_number IS ?5)
+       AND (pr_number IS NULL OR ?5 IS NULL OR pr_number = ?5)
      RETURNING id`,
   )
-    .bind(`Superseded by build #${build.number}`, now(), build.project_id, build.branch, build.number)
+    .bind(
+      `${SUPERSEDED}${build.number}`,
+      now(),
+      build.project_id,
+      build.branch,
+      build.pr_number,
+      build.number,
+    )
     .all<{ id: string }>();
   for (const { id } of results) {
     try {
@@ -399,10 +410,7 @@ ci.post("/builds/:id/finalize", async (c) => {
     );
   }
 
-  if (await claimUploadingBuild(c.env, build.id)) {
-    await supersedeOlderBuilds(c.env, build);
-    await startCapture(c.env, build.id);
-  }
+  if (await claimUploadingBuild(c.env, build.id)) await startCapture(c.env, build);
   return c.json({ ok: true, url: buildUrl(build) });
 });
 
@@ -416,8 +424,10 @@ async function workflowExists(env: Env, id: string): Promise<boolean> {
 }
 
 /** A build left capturing without an instance would never finish, so a failed start hands it back to finalize. */
-async function startCapture(env: Env, id: string): Promise<void> {
+async function startCapture(env: Env, build: BuildRow): Promise<void> {
+  const id = build.id;
   try {
+    await supersedeOlderBuilds(env, build);
     await env.CAPTURE_WORKFLOW.create({ id, params: { buildId: id } });
   } catch (err) {
     if (await workflowExists(env, id)) return;
@@ -436,6 +446,7 @@ ci.get("/builds/:id", async (c) => {
     number: build.number,
     status: build.status,
     error: build.error,
+    superseded: build.status === "failed" && Boolean(build.error?.startsWith(SUPERSEDED)),
     url: buildUrl(build),
     counts: await countSnapshots(c.env, build.id),
   });
@@ -715,9 +726,10 @@ api.get("/projects/:id/storybook", async (c) => {
   const branch = c.req.query("branch") || project.default_branch;
   const build = await c.env.DB.prepare(
     `SELECT id FROM builds WHERE project_id = ? AND branch = ? AND status != 'uploading'
+       AND (branch != ? OR pr_number IS NULL)
      ORDER BY number DESC LIMIT 1`,
   )
-    .bind(project.id, branch)
+    .bind(project.id, branch, project.default_branch)
     .first<{ id: string }>();
   if (!build) return c.json({ error: `No build on branch ${branch} yet` }, 404);
   return c.redirect(`/_sb/${build.id}/${await storybookToken(c.env, build.id, "view")}/index.html`);

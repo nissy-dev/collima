@@ -1,10 +1,11 @@
 import { NonRetryableError } from "cloudflare:workflows";
 import type { Page } from "@cloudflare/puppeteer";
+import { baselineOf, freshSince } from "./baseline";
 import { browserDriver, type CaptureResult } from "./capture";
 import { diffPng } from "./diff";
 import type { BuildRow, BuildStatus, Env, ProjectRow, SnapshotRow } from "./env";
 import { type Counts, reportToGitHub } from "./github";
-import { browserMsToday, DAY_MS, limits, recordBrowserTime } from "./limits";
+import { browserMsToday, limits, recordBrowserTime } from "./limits";
 import { getManifest, type ImageKind, keys, storybookToken } from "./storage";
 import { now, sha256Hex } from "./util";
 
@@ -320,29 +321,14 @@ async function captureRow(page: Page, target: { url: string }, row: SnapshotRow)
   }
 }
 
-export async function chooseBaseline(env: Env, buildId: string): Promise<string | null> {
-  const build = await getBuild(env, buildId);
+export async function chooseBaseline(env: Env, buildId: string, nowMs = Date.now()): Promise<string | null> {
   // One statement while still capturing, so a failed build cannot revive. See spec/build-lifecycle.ts.
   const moved = await env.DB.prepare(
-    `UPDATE builds SET status = 'comparing', baseline_build_id = (
-       SELECT b.id FROM builds b
-       WHERE b.project_id = ?1 AND b.number < ?2 AND b.status IN ('passed', 'accepted')
-         AND b.branch IN (?3, ?4)
-         AND (b.branch = (SELECT default_branch FROM projects WHERE id = ?1) OR b.created_at >= ?6)
-       ORDER BY b.number DESC LIMIT 1
-     )
-     WHERE id = ?5 AND status = 'capturing'
+    `UPDATE builds AS x SET status = 'comparing', baseline_build_id = ${baselineOf("x", "?2")}
+     WHERE x.id = ?1 AND x.status = 'capturing'
      RETURNING baseline_build_id`,
   )
-    .bind(
-      build.project_id,
-      build.number,
-      build.branch,
-      build.base_branch,
-      buildId,
-      // A branch build this old may be deleted by the retention run before the comparison ends.
-      Date.now() - (limits(env).branchIdleDays - 1) * DAY_MS,
-    )
+    .bind(buildId, freshSince(nowMs, limits(env).branchIdleDays))
     .first<{ baseline_build_id: string | null }>();
   if (moved) return moved.baseline_build_id;
   const current = await getBuild(env, buildId);
@@ -599,8 +585,7 @@ export async function settleBuild(env: Env, buildId: string, from: BuildStatus[]
     .bind(now(), buildId, JSON.stringify(from))
     .first<BuildRow>();
   if (!build) return null;
-  const counts = await countSnapshots(env, buildId);
-  await reportToGitHub(env, await getProject(env, build.project_id), build, counts, buildUrl(build));
+  await report(env, build);
   return build;
 }
 
@@ -645,13 +630,23 @@ export async function failBuild(env: Env, buildId: string, message: string): Pro
   )
     .bind(message.slice(0, 1000), now(), buildId)
     .first<BuildRow>();
-  if (!build) return;
-  const counts = await countSnapshots(env, buildId);
-  await reportToGitHub(env, await getProject(env, build.project_id), build, counts, buildUrl(build));
+  if (build) await report(env, build);
 }
 
 export async function reportStarted(env: Env, buildId: string): Promise<void> {
-  const build = await getBuild(env, buildId);
-  const counts = await countSnapshots(env, buildId);
-  await reportToGitHub(env, await getProject(env, build.project_id), build, counts, buildUrl(build));
+  await report(env, await getBuild(env, buildId));
+}
+
+/** A newer build of the same pull request owns its comment, so reviewing an older one leaves it alone. */
+async function report(env: Env, build: BuildRow): Promise<void> {
+  const newer = build.pr_number
+    ? await env.DB.prepare(
+        "SELECT 1 AS found FROM builds WHERE project_id = ? AND pr_number = ? AND number > ? AND status != 'uploading' LIMIT 1",
+      )
+        .bind(build.project_id, build.pr_number, build.number)
+        .first()
+    : null;
+  const counts = await countSnapshots(env, build.id);
+  const project = await getProject(env, build.project_id);
+  await reportToGitHub(env, project, build, counts, buildUrl(build), { comment: !newer });
 }

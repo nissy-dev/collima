@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -32,6 +32,11 @@ beforeAll(async () => {
       oidcAudiences.push(new URL(req.url, url).searchParams.get("audience"));
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ value: "not-a-jwt" }));
+      return;
+    }
+    if (req.url.startsWith("/moved/")) {
+      res.writeHead(307, { location: `http://elsewhere.invalid${req.url}` });
+      res.end();
       return;
     }
     if (req.url.startsWith("/sign-in/")) {
@@ -96,6 +101,30 @@ function vrt(args, env = {}) {
       (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr }),
     );
   });
+}
+
+const MAIN = ["--branch", "main", "--commit", "abc1234"];
+
+function vrtInBackground(args) {
+  const child = spawn(process.execPath, ["cli/vrt.mjs", ...args], { env: { PATH: process.env.PATH } });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (chunk) => {
+    stdout += chunk;
+  });
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk;
+  });
+  return {
+    printed: () => stdout,
+    exited: new Promise((resolve) => child.on("close", (code) => resolve({ code, stdout, stderr }))),
+  };
+}
+
+async function writeEvent(name, event) {
+  const path = join(dir, `${name}.json`);
+  await writeFile(path, JSON.stringify(event));
+  return path;
 }
 
 const builds = async () => (await (await call(t, "/api/projects/demo", { cookie })).json()).builds;
@@ -185,6 +214,17 @@ describe("vrt upload", () => {
     expect(result.stderr).not.toContain("Cannot read properties");
   });
 
+  it("stops at a redirect instead of sending the Access token to another host", async () => {
+    const sb = await writeStorybook("moved", storybook({ "a--a": {} }));
+    const result = await vrt(["upload", sb, "--url", `${url}/moved`, "--token", token, ...MAIN], {
+      CF_ACCESS_CLIENT_ID: "id.access",
+      CF_ACCESS_CLIENT_SECRET: "secret",
+    });
+
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("redirected to http://elsewhere.invalid/moved/api/ci/builds");
+  });
+
   it("follows symbolic links to files", async () => {
     const sb = await writeStorybook("linked", storybook({ "a--a": {} }));
     const target = join(dir, "linked-index.json");
@@ -207,6 +247,41 @@ describe("vrt upload", () => {
 
     expect(result).toMatchObject({ code: 0, stderr: "" });
     expect(result.stdout).toContain("Found 2 files");
+  });
+
+  it("follows symbolic links to directories, and skips links to nothing", async () => {
+    const sb = await writeStorybook("linked-dir", storybook({ "a--a": {} }));
+    const assets = await writeStorybook("linked-assets", { "app.js": "1", "nested/style.css": "body{}" });
+    await symlink(assets, join(sb, "assets"));
+    await symlink(sb, join(assets, "loop"));
+    await symlink(join(dir, "nowhere"), join(sb, "favicon.ico"));
+    const result = await vrt(["upload", sb, "--url", url, "--token", token, ...MAIN, "--no-wait"]);
+
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain("Found 4 files");
+    expect(result.stderr).toContain("favicon.ico, a link to nothing");
+  });
+
+  it("never follows a link up the tree into the repository", async () => {
+    const sb = await writeStorybook("nested/up-link", storybook({ "a--a": {} }));
+    await writeFile(join(dir, "nested", ".env"), "SECRET=1");
+    await symlink("..", join(sb, "up"));
+    await symlink("/", join(sb, "root"));
+    const result = await vrt(["upload", sb, "--url", url, "--token", token, ...MAIN, "--no-wait"]);
+
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain("Found 2 files");
+  });
+
+  it("uploads a directory that two links point to under both names", async () => {
+    const sb = await writeStorybook("two-links", storybook({ "a--a": {} }));
+    const shared = await writeStorybook("two-links-shared", { "logo.svg": "<svg/>" });
+    await symlink(shared, join(sb, "assets"));
+    await symlink(shared, join(sb, "static"));
+    const result = await vrt(["upload", sb, "--url", url, "--token", token, ...MAIN, "--no-wait"]);
+
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain("Found 4 files");
   });
 
   it("uploads with the token alone, without asking GitHub for an OIDC token even when it may", async () => {
@@ -267,6 +342,196 @@ describe("vrt upload", () => {
       }),
     ]);
   });
+
+  it("refuses a pull_request_target run that built the base instead of the pull request", async () => {
+    const sb = await writeStorybook("target", storybook({ "a--a": {} }));
+    const event = await writeEvent("target", {
+      pull_request: { number: 12, title: "Change", head: { sha: "b".repeat(40) } },
+    });
+    const result = await new Promise((resolve) => {
+      execFile(
+        process.execPath,
+        [join(process.cwd(), "cli/vrt.mjs"), "upload", sb, "--no-wait"],
+        {
+          cwd: process.cwd(),
+          env: {
+            PATH: process.env.PATH,
+            VRT_URL: url,
+            VRT_TOKEN: token,
+            GITHUB_EVENT_NAME: "pull_request_target",
+            GITHUB_EVENT_PATH: event,
+            GITHUB_HEAD_REF: "feature",
+            GITHUB_BASE_REF: "main",
+          },
+        },
+        (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr }),
+      );
+    });
+
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("is not the pull request's head");
+    expect(await builds()).toEqual([]);
+  });
+
+  it("asks for the branch when it cannot read the event of a GitHub Actions run", async () => {
+    const sb = await writeStorybook("no-event", storybook({ "a--a": {} }));
+    const result = await vrt(["upload", sb, "--no-wait"], {
+      VRT_URL: url,
+      VRT_TOKEN: token,
+      GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_EVENT_PATH: join(dir, "missing-event.json"),
+      GITHUB_HEAD_REF: "main",
+      GITHUB_SHA: "6".repeat(40),
+    });
+
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("Pass --branch and --commit, and --pr for a pull request");
+    expect(await builds()).toEqual([]);
+  });
+
+  it("takes the pull request of a merge queue run behind a workflow_run", async () => {
+    const sb = await writeStorybook("queued-run", storybook({ "a--a": {} }));
+    const queue = "gh-readonly-queue/main/pr-12-0123456789abcdef0123456789abcdef01234567";
+    const event = await writeEvent("queued-run", {
+      workflow_run: { event: "merge_group", head_branch: queue, head_sha: "5".repeat(40), pull_requests: [] },
+    });
+    const result = await vrt(["upload", sb, "--no-wait"], {
+      VRT_URL: url,
+      VRT_TOKEN: token,
+      GITHUB_EVENT_NAME: "workflow_run",
+      GITHUB_EVENT_PATH: event,
+    });
+
+    expect(result.code).toBe(0);
+    expect(await builds()).toEqual([expect.objectContaining({ branch: queue, pr: 12, baseBranch: "main" })]);
+  });
+
+  it("takes the pull request and base branch of a merge queue run from its branch", async () => {
+    const sb = await writeStorybook("merge-group", storybook({ "a--a": {} }));
+    const queue = "gh-readonly-queue/main/pr-12-0123456789abcdef0123456789abcdef01234567";
+    const event = await writeEvent("merge-group", {
+      merge_group: { head_ref: `refs/heads/${queue}`, base_ref: "refs/heads/main" },
+    });
+    const result = await vrt(["upload", sb, "--no-wait"], {
+      VRT_URL: url,
+      VRT_TOKEN: token,
+      GITHUB_EVENT_NAME: "merge_group",
+      GITHUB_EVENT_PATH: event,
+      GITHUB_SHA: "3".repeat(40),
+      GITHUB_REF_NAME: queue,
+    });
+
+    expect(result.code).toBe(0);
+    expect(await builds()).toEqual([expect.objectContaining({ branch: queue, pr: 12, baseBranch: "main" })]);
+  });
+
+  it("passes the branch, commit and pull request given to the action", async () => {
+    fake.renders.set("a--a", await solid(20, 20, [255, 255, 255]));
+    t.onWorkflowCreate = async (id) => void (await runWorkflow(t, id));
+    const action = await readFile("action.yml", "utf8");
+    const script = action.split("run: |\n")[1].replace(/^ {8}/gm, "");
+    const sb = await writeStorybook("action", storybook({ "a--a": {} }));
+    const result = await new Promise((resolve) => {
+      execFile(
+        "bash",
+        ["-c", script],
+        {
+          env: {
+            PATH: process.env.PATH,
+            GITHUB_ACTION_PATH: process.cwd(),
+            GITHUB_EVENT_NAME: "issue_comment",
+            VRT_URL: url,
+            VRT_TOKEN: token,
+            VRT_DIR: sb,
+            VRT_EXIT_ZERO: "true",
+            VRT_BRANCH: "feature",
+            VRT_COMMIT: "4".repeat(40),
+            VRT_PR: "9",
+            VRT_BASE_BRANCH: "main",
+          },
+        },
+        (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr }),
+      );
+    });
+
+    expect(result).toMatchObject({ code: 0, stderr: "" });
+    expect(await builds()).toEqual([
+      expect.objectContaining({ branch: "feature", commit: "4".repeat(40), pr: 9, baseBranch: "main" }),
+    ]);
+  });
+
+  it("takes the pull request of a workflow_run from the run that triggered it", async () => {
+    const sb = await writeStorybook("workflow-run", storybook({ "a--a": {} }));
+    const event = await writeEvent("workflow-run", {
+      workflow_run: {
+        event: "pull_request",
+        head_branch: "feature",
+        head_sha: "e".repeat(40),
+        display_title: "Add button",
+        pull_requests: [
+          { number: 3, head: { sha: "d".repeat(40) }, base: { ref: "main" } },
+          { number: 7, head: { sha: "e".repeat(40) }, base: { ref: "main" } },
+        ],
+      },
+    });
+    const result = await vrt(["upload", sb, "--no-wait"], {
+      VRT_URL: url,
+      VRT_TOKEN: token,
+      GITHUB_EVENT_NAME: "workflow_run",
+      GITHUB_EVENT_PATH: event,
+      GITHUB_SHA: "f".repeat(40),
+      GITHUB_REF_NAME: "main",
+    });
+
+    expect(result.code).toBe(0);
+    expect(await builds()).toEqual([
+      expect.objectContaining({ branch: "feature", commit: "e".repeat(40), pr: 7, baseBranch: "main" }),
+    ]);
+  });
+
+  it.each([
+    ["issue_comment", { issue: { number: 7, pull_request: {} } }],
+    [
+      "a workflow_run of a pull request from a fork",
+      { workflow_run: { event: "pull_request", head_branch: "main" } },
+    ],
+    [
+      "a workflow_run after an issue_comment",
+      { workflow_run: { event: "issue_comment", head_branch: "main", head_sha: "d".repeat(40) } },
+    ],
+  ])("asks for the branch on %s instead of uploading it as the default branch", async (name, payload) => {
+    const sb = await writeStorybook("other-event", storybook({ "a--a": {} }));
+    const result = await vrt(["upload", sb, "--no-wait"], {
+      VRT_URL: url,
+      VRT_TOKEN: token,
+      GITHUB_EVENT_NAME: payload.workflow_run ? "workflow_run" : name,
+      GITHUB_EVENT_PATH: await writeEvent("other-event", payload),
+      GITHUB_SHA: "f".repeat(40),
+      GITHUB_REF_NAME: "main",
+    });
+
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("Pass --branch and --commit, and --pr for a pull request");
+    expect(await builds()).toEqual([]);
+  });
+
+  it.each([
+    ["1, like changes to review", [], 1],
+    ["0 with --exit-zero-on-changes", ["--exit-zero-on-changes"], 0],
+  ])(
+    "exits %s when a newer build of the branch replaced the one it waits for",
+    async (_name, flags, code) => {
+      const sb = await writeStorybook("superseded", storybook({ "a--a": {} }));
+      const args = ["upload", sb, "--url", url, "--token", token, "--branch", "feature"];
+      const first = vrtInBackground([...args, ...flags, "--commit", "aaaaaaa"]);
+      await expect.poll(first.printed, { timeout: 10_000 }).toContain("Review:");
+      expect((await vrt([...args, "--commit", "bbbbbbb", "--no-wait"])).code).toBe(0);
+
+      const result = await first.exited;
+      expect(result.code).toBe(code);
+      expect(result.stdout).toContain("Superseded by build #2, whose run reports the result.");
+    },
+  );
 
   it("waits for the result: 0 when nothing needs a review, 1 when changes do", async () => {
     t.onWorkflowCreate = async (id) => {

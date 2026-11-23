@@ -39,8 +39,9 @@ Invariants:
 
 - No build's object is deleted by retention while a build that is still comparing reads it as its
   baseline, as long as the baseline margin is at least the longest comparison.
-- Retention deletes a build's objects and rows together, or neither is removed by the retention
-  step that fails.
+- Retention deletes a build's row before its objects, in a statement that checks the rules again, so a
+  build that started using it after the run picked it stays. A failure in between leaves only objects
+  that no row refers to.
 - Capture and comparison retries write the same keys with the same bytes, so a retry cannot leave a
   second object or a different one.
 - A build in `capturing` or `comparing` is never deleted by retention.
@@ -52,11 +53,13 @@ Changed steps:
   build's snapshot, in chunks, before the snapshot counts as captured.
 - Comparison: a changed snapshot writes `baseline.png` (the bytes it read from the baseline build)
   and `diff.png` under its own build. A removed snapshot writes `baseline.png` the same way.
-- Baseline selection: only builds that retention will still keep for the next day are candidates.
+- Baseline selection: only builds that retention will still keep for the next day are candidates. An
+  upload that never finished does not keep its branch active, since retention deletes it after a day.
 
 ### Retention
 
-Retention runs once a day and decides per build. Nothing calls GitHub: the decision uses only
+Retention runs every hour, deleting up to 25 builds a run, and decides per build. Once a day would fall behind a
+project with more than 25 expired builds a day. Nothing calls GitHub: the decision uses only
 builds this service has stored.
 
 - **Default branch** (`projects.default_branch`): a build is deleted when it is older than
@@ -72,7 +75,8 @@ builds this service has stored.
     days. A deployment changes it the same way as `RETENTION_DAYS`: a var in `wrangler.jsonc`,
     read in `src/worker/limits.ts`, clamped between 1 and 3650 days.
 - **Always kept**: a build in `capturing` or `comparing`, and a build that such a build reads as its
-  baseline or as the source of a reuse copy. It is kept until that build finishes.
+  baseline or as the source of a reuse copy, and the build that a build still uploading or capturing
+  would compare with. It is kept until that build finishes.
 
 The two-commit rule bounds the size of a live branch. The idle rule bounds the branches that are
 no longer used, so a dead branch cannot keep its last two commits forever.
@@ -132,7 +136,9 @@ The limits that bound this are `MAX_SNAPSHOTS_PER_BUILD`, the daily browser budg
 
 - `test/features.test.ts` — the new image route is listed in `spec/features.ts` and no other route is missing
 - `test/units.test.ts` — the key layout, including that `kind` is one of three values, and that `BRANCH_IDLE_DAYS` defaults to 7 and follows an override
-- `test/retention.test.ts` — the default branch keeps 30 days and its newest good build; another branch keeps its two newest commits and its newest good build; an idle branch is deleted; raising `BRANCH_IDLE_DAYS` keeps that branch; a build an in-progress build reads is kept
+- `test/retention.test.ts` — the default branch keeps 30 days and its newest good build; another branch keeps its two newest commits and its newest good build; an idle branch is deleted; raising `BRANCH_IDLE_DAYS` keeps that branch; a build an in-progress build reads is kept, and so is the build it would compare with
+- `spec/baselines.test.ts` — over every order of builds, reviews, days and retention runs on pushes, pull requests from a fork's main, forks sharing a branch name, stacked pull requests and the merge queue, retention never changes what a waiting build, or a new build of a live branch, compares with
+- `test/baselines-replay.test.ts` — the baseline choice and retention in the Worker match that model
 - `test/pipeline.test.ts` — two builds with the same image get two objects, and a reused build copies the bytes
 - `test/races.test.ts` — retried capture and comparison steps keep one object per snapshot
 - `test/mcp.test.ts` — the MCP image tool reads the new keys

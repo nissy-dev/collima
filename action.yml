@@ -19,6 +19,18 @@ inputs:
   exit-zero-on-changes:
     description: Do not fail the job when changes need review (the commit status still reports them).
     default: "true"
+  branch:
+    description: Branch being tested. Detected from the event when empty.
+    default: ""
+  commit:
+    description: Commit being tested. Detected from the event when empty.
+    default: ""
+  pr:
+    description: Pull request number. Detected from the event when empty.
+    default: ""
+  base-branch:
+    description: Branch to take baselines from. The pull request's target, else the project's default branch.
+    default: ""
 runs:
   using: composite
   steps:
@@ -29,8 +41,16 @@ runs:
         VRT_DIR: ${{ inputs.storybook-dir }}
         VRT_VIEWPORTS: ${{ inputs.viewports }}
         VRT_EXIT_ZERO: ${{ inputs.exit-zero-on-changes }}
+        VRT_BRANCH: ${{ inputs.branch }}
+        VRT_COMMIT: ${{ inputs.commit }}
+        VRT_PR: ${{ inputs.pr }}
+        VRT_BASE_BRANCH: ${{ inputs.base-branch }}
       run: |
         args=(upload "$VRT_DIR")
         if [ -n "$VRT_VIEWPORTS" ]; then args+=(--viewports "$VRT_VIEWPORTS"); fi
         if [ "$VRT_EXIT_ZERO" = "true" ]; then args+=(--exit-zero-on-changes); fi
+        if [ -n "$VRT_BRANCH" ]; then args+=(--branch "$VRT_BRANCH"); fi
+        if [ -n "$VRT_COMMIT" ]; then args+=(--commit "$VRT_COMMIT"); fi
+        if [ -n "$VRT_PR" ]; then args+=(--pr "$VRT_PR"); fi
+        if [ -n "$VRT_BASE_BRANCH" ]; then args+=(--base-branch "$VRT_BASE_BRANCH"); fi
         node "$GITHUB_ACTION_PATH/cli/vrt.mjs" "${args[@]}"

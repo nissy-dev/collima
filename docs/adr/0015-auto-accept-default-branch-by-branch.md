@@ -35,9 +35,26 @@ Setup needs no `id-token` permission and works the same on any CI. A leaked uplo
 the baseline and post commit statuses, which is the same exposure the other services accept; the guide
 asks to store the token as a secret and replace it on a leak. ADR 0013 and design 0005 are superseded.
 
+The branch name alone does not say what a build is: a pull request from a fork's `main` has the default
+branch's name. Such a build neither stops nor is stopped by the default branch's pushes, is a baseline
+only for its own pull request, and retention treats it like any branch's pull request: it goes once the
+pull request has had no build for the idle period, and keeps its newest good build while it is active.
+Pull requests on other branches keep the branch rules, so a stacked pull request still compares with the
+pull request below it. The CLI reads the branch of a `workflow_run` from the run that triggered
+it and refuses to guess on events that run on the default branch whatever they build, such as
+`issue_comment`.
+
 ## Enforced by
 
 - `test/pipeline.test.ts` — the default-branch and pull request rule for automatic acceptance
 - `test/github.test.ts` — results are reported without a review
-- `test/node/cli.test.mjs` — the CLI sends no OIDC assertion
+- `test/node/cli.test.mjs` — the CLI sends no OIDC assertion, and names no branch for events that run on the
+  default branch
+- `test/pipeline.test.ts` — a pull request whose branch has the default branch's name neither stops
+  the push build nor becomes a baseline; a stacked pull request compares with the one below it; pull
+  requests from forks with the same branch name stay apart
+- `test/retention.test.ts` — such a pull request build goes once idle and never counts as the default
+  branch's newest good build
+- `spec/baselines.test.ts` — retention never deletes what a build in progress, or the next build of a live
+  pull request, compares with
 - `migrations/0007_drop_ci_provenance.sql` — no trust fact is stored

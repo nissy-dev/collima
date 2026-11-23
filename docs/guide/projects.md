@@ -60,9 +60,23 @@ jobs:
 | `storybook-dir`        | `storybook-static` | Directory of the built Storybook                                                         |
 | `viewports`            | `1280`             | Comma-separated widths in px. Every story is captured once per width                     |
 | `exit-zero-on-changes` | `true`             | Do not fail the job when changes wait for a review. The commit status still reports them |
+| `branch`               | detected           | Branch being tested, for events the CLI cannot read it from                              |
+| `commit`               | detected           | Commit being tested                                                                      |
+| `pr`                   | detected           | Pull request number                                                                      |
+| `base-branch`          | detected           | Branch to take baselines from                                                            |
 
 Builds of the push to the default branch are accepted automatically and become the baseline; see
 [how the baseline is chosen](reviewing.md#how-the-baseline-is-chosen).
+
+The CLI reads the branch, commit and pull request of `push`, `pull_request`, `pull_request_target`,
+`merge_group`, `workflow_dispatch` and `schedule` events, and of a `workflow_run` triggered by one of them.
+A merge queue build takes its pull request from the queue branch, so it is compared with the changes
+accepted on that pull request.
+
+On any other event, or on a `workflow_run` of a pull request from a fork (GitHub does not say which pull
+request it was), pass `--branch`, `--commit` and `--pr` (the action's `branch`, `commit` and `pr`
+inputs): those events run on the default branch, and uploading them as it would make the pull request the
+baseline.
 
 ## Upload from anywhere else
 
@@ -76,7 +90,9 @@ Run `node cli/vrt.mjs --help` for every option. Behind Cloudflare Access, set `C
 and `CF_ACCESS_CLIENT_SECRET` (a service token).
 
 The exit code is `0` when nothing changed or every change is accepted, `1` when changes wait for a
-review or were rejected, and `2` when the build failed.
+review or were rejected, and `2` when the build failed. A build that a newer build of the same branch
+stopped exits like one with changes to review (`1`, or `0` with `--exit-zero-on-changes`): the newer
+build reports the result, but it may be of an older commit run again.
 
 ## Leave stories out
 

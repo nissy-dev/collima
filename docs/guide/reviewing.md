@@ -63,7 +63,13 @@ accepted.
 
 - The baseline of a build is the newest earlier build that passed or was accepted, on the **same
   branch** or on the **base branch** (the target of the pull request; the project's default branch if
-  there is none).
+  there is none). A pull request from a branch named like the default branch (a fork's `main`) is not the
+  default branch: only its own builds use it as a baseline.
+- A build of a pull request also uses that pull request's builds on other branches, such as its merge
+  queue build. When neither the branch nor the base branch has a good build (a pull request stacked on
+  one still waiting for review), the default branch's newest good build is the baseline.
+- Pull requests from different forks can share a branch name (`patch-1`). A pull request build never
+  uses another pull request's build on its own branch as a baseline, and the two do not stop each other.
 - **Builds on the default branch are accepted automatically**, like the merged code they come from.
   A pull request build is never accepted automatically, even when its branch is the default branch.
 - Once you accept the changes of a pull request, its next build is compared with the accepted

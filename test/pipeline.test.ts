@@ -10,6 +10,7 @@ import {
   planSnapshots,
   settleBuild,
 } from "../src/worker/pipeline";
+import { cleanup } from "../src/worker/retention";
 import { fake, installFakeCapture } from "./fake-capture";
 import {
   build,
@@ -277,6 +278,64 @@ describe("review", () => {
     }
   });
 
+  it("leaves the pull request comment to the newest build when an older one is reviewed", async () => {
+    render({ "a--a": RED });
+    const older = await build(t, token, versionedStorybook("3", ["a--a"]), { branch: "feature", pr: 5 });
+    render({ "a--a": WHITE });
+    await build(t, token, versionedStorybook("4", ["a--a"]), { branch: "feature", pr: 5 });
+    await t.env.DB.prepare("UPDATE projects SET repo = ?").bind("acme/app").run();
+    t.env.GITHUB_TOKEN = "ghp_test";
+    const requests: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit) => {
+        requests.push(`${init.method} ${url.replace("https://api.github.com", "")}`);
+        return init.method === "GET" ? Response.json([]) : Response.json({}, { status: 201 });
+      }),
+    );
+    try {
+      await review(older, { review: "rejected" });
+      expect(requests).toEqual([expect.stringMatching(/^POST \/repos\/acme\/app\/statuses\//)]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("still updates the pull request comment when the newer build was never finalized", async () => {
+    render({ "a--a": RED });
+    const older = await build(t, token, versionedStorybook("3", ["a--a"]), { branch: "feature", pr: 5 });
+    const abandoned = await call(t, "/api/ci/builds", {
+      method: "POST",
+      token,
+      body: {
+        branch: "feature",
+        pr: 5,
+        commit: "c".repeat(40),
+        files: [
+          { path: "index.json", hash: "1".repeat(64), size: 1 },
+          { path: "iframe.html", hash: "2".repeat(64), size: 1 },
+        ],
+      },
+    });
+    expect(abandoned.status).toBe(200);
+    await t.env.DB.prepare("UPDATE projects SET repo = ?").bind("acme/app").run();
+    t.env.GITHUB_TOKEN = "ghp_test";
+    const requests: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit) => {
+        requests.push(`${init.method} ${url.replace("https://api.github.com", "")}`);
+        return init.method === "GET" ? Response.json([]) : Response.json({}, { status: 201 });
+      }),
+    );
+    try {
+      await review(older, { review: "accepted" });
+      expect(requests).toContain("POST /repos/acme/app/issues/5/comments");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("applies a review without ids to everything still undecided", async () => {
     await review(id, { snapshotIds: [changed], review: "rejected" });
     expect(await review(id, { review: "accepted" })).toEqual({
@@ -369,6 +428,162 @@ describe("choice of baseline", () => {
       baseBranch: "feature",
     });
     expect(await baselineOf(stacked)).toBe(feature);
+  });
+
+  it("never takes an accepted pull request whose head branch shares the default branch's name", async () => {
+    render({ "a--a": WHITE });
+    const main = await build(t, token, versionedStorybook("1", ["a--a"]), { branch: "main" });
+    render({ "a--a": RED });
+    const forkMain = await build(t, token, versionedStorybook("2", ["a--a"]), {
+      branch: "main",
+      pr: 5,
+      baseBranch: "release",
+    });
+    await review(forkMain, { review: "accepted" });
+
+    const feature = await build(t, token, versionedStorybook("3", ["a--a"]), {
+      branch: "feature",
+      pr: 9,
+      baseBranch: "main",
+    });
+    expect(await baselineOf(feature)).toBe(main);
+    const again = await build(t, token, versionedStorybook("4", ["a--a"]), { branch: "main", pr: 5 });
+    expect(await baselineOf(again), "the pull request still builds on its own accepted build").toBe(forkMain);
+  });
+
+  it("keeps comparing a pull request open for more than a week with the changes accepted on it", async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    render({ "a--a": WHITE });
+    await build(t, token, versionedStorybook("1", ["a--a"]), { branch: "main" });
+    render({ "a--a": RED });
+    const accepted = await build(t, token, versionedStorybook("2", ["a--a"]), { branch: "feature", pr: 5 });
+    await review(accepted, { review: "accepted" });
+    await t.env.DB.prepare("UPDATE builds SET created_at = ? WHERE id = ?")
+      .bind(Date.now() - 9 * DAY, accepted)
+      .run();
+
+    const later = await build(t, token, versionedStorybook("3", ["a--a"]), { branch: "feature", pr: 5 });
+    expect(await baselineOf(later)).toBe(accepted);
+    expect((await detail(t, cookie, later)).build.status).toBe("passed");
+  });
+
+  it("keeps the changes accepted on a fork's main pull request while it stays open for more than a week", async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    render({ "a--a": WHITE });
+    await build(t, token, versionedStorybook("1", ["a--a"]), { branch: "main" });
+    render({ "a--a": RED });
+    const accepted = await build(t, token, versionedStorybook("2", ["a--a"]), { branch: "main", pr: 5 });
+    await review(accepted, { review: "accepted" });
+    await t.env.DB.prepare("UPDATE builds SET created_at = ? WHERE id = ?")
+      .bind(Date.now() - 9 * DAY, accepted)
+      .run();
+    render({ "a--a": WHITE });
+    const pending = await build(t, token, versionedStorybook("3", ["a--a"]), { branch: "main", pr: 5 });
+    await t.env.DB.prepare("UPDATE builds SET created_at = ? WHERE id = ?")
+      .bind(Date.now() - 4 * DAY, pending)
+      .run();
+
+    await cleanup(t.env, Date.now());
+    render({ "a--a": RED });
+    const later = await build(t, token, versionedStorybook("4", ["a--a"]), { branch: "main", pr: 5 });
+    expect(await baselineOf(later)).toBe(accepted);
+  });
+
+  it("compares a fork's main proposed for another branch with that branch, not with newer main pushes", async () => {
+    render({ "a--a": WHITE });
+    const release = await build(t, token, versionedStorybook("1", ["a--a"]), { branch: "release" });
+    await review(release, { review: "accepted" });
+    render({ "a--a": RED });
+    await build(t, token, versionedStorybook("2", ["a--a"]), { branch: "main" });
+    render({ "a--a": WHITE });
+    const forkMain = await build(t, token, versionedStorybook("3", ["a--a"]), {
+      branch: "main",
+      pr: 7,
+      baseBranch: "release",
+    });
+    expect(await baselineOf(forkMain)).toBe(release);
+  });
+
+  it("keeps pull requests from forks with the same branch name apart", async () => {
+    render({ "a--a": WHITE });
+    const main = await build(t, token, versionedStorybook("1", ["a--a"]), { branch: "main" });
+    render({ "a--a": RED });
+    const alice = await build(t, token, versionedStorybook("2", ["a--a"]), { branch: "patch-1", pr: 7 });
+    await review(alice, { review: "accepted" });
+    const mallory = await build(t, token, versionedStorybook("3", ["a--a"]), { branch: "patch-1", pr: 8 });
+    expect(await baselineOf(mallory)).toBe(main);
+    expect((await detail(t, cookie, mallory)).build.status).toBe("pending");
+
+    const running = await upload(t, token, versionedStorybook("4", ["a--a"]), { branch: "patch-1", pr: 7 });
+    await upload(t, token, versionedStorybook("5", ["a--a"]), { branch: "patch-1", pr: 8 });
+    expect((await detail(t, cookie, running.id)).build.status).toBe("capturing");
+  });
+
+  it("falls back to the default branch when the pull request below has no good build", async () => {
+    render({ "a--a": WHITE });
+    const main = await build(t, token, versionedStorybook("1", ["a--a"]), { branch: "main" });
+    render({ "a--a": RED });
+    await build(t, token, versionedStorybook("2", ["a--a"]), { branch: "feat1", pr: 5 });
+    const stacked = await build(t, token, versionedStorybook("3", ["a--a"]), {
+      branch: "feat2",
+      pr: 6,
+      baseBranch: "feat1",
+    });
+    expect(await baselineOf(stacked)).toBe(main);
+  });
+
+  it("compares a merge queue build with the accepted build of its pull request", async () => {
+    render({ "a--a": WHITE });
+    await build(t, token, versionedStorybook("1", ["a--a"]), { branch: "main" });
+    render({ "a--a": RED });
+    const reviewed = await build(t, token, versionedStorybook("2", ["a--a"]), { branch: "feature", pr: 12 });
+    await review(reviewed, { review: "accepted" });
+    const queued = await build(t, token, versionedStorybook("3", ["a--a"]), {
+      branch: "gh-readonly-queue/main/pr-12-0123abcd",
+      pr: 12,
+      baseBranch: "main",
+    });
+    expect(await baselineOf(queued)).toBe(reviewed);
+    expect((await detail(t, cookie, queued)).build.status).toBe("passed");
+  });
+
+  it("compares a pull request stacked on another one with that pull request's accepted build", async () => {
+    render({ "a--a": WHITE });
+    await build(t, token, versionedStorybook("1", ["a--a"]), { branch: "main" });
+    render({ "a--a": RED });
+    const parent = await build(t, token, versionedStorybook("2", ["a--a"]), { branch: "feat1", pr: 5 });
+    await review(parent, { review: "accepted" });
+    const stacked = await build(t, token, versionedStorybook("3", ["a--a"]), {
+      branch: "feat2",
+      pr: 6,
+      baseBranch: "feat1",
+    });
+    expect(await baselineOf(stacked)).toBe(parent);
+  });
+
+  it("does not count an upload that never finished as activity of the pull request below", async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    render({ "a--a": WHITE });
+    const main = await build(t, token, versionedStorybook("1", ["a--a"]), { branch: "main" });
+    render({ "a--a": RED });
+    const parent = await build(t, token, versionedStorybook("2", ["a--a"]), { branch: "feat1", pr: 5 });
+    await review(parent, { review: "accepted" });
+    const abandoned = await upload(t, token, versionedStorybook("3", ["a--a"]), { branch: "feat1", pr: 5 });
+    const age = t.env.DB.prepare("UPDATE builds SET created_at = ? WHERE id = ?");
+    await t.env.DB.batch([
+      age.bind(Date.now() - 6.5 * DAY, parent),
+      t.env.DB.prepare("UPDATE builds SET status = 'uploading', created_at = ? WHERE id = ?").bind(
+        Date.now() - 1.5 * DAY,
+        abandoned.id,
+      ),
+    ]);
+
+    const stacked = await build(t, token, versionedStorybook("4", ["a--a"]), {
+      branch: "feat2",
+      pr: 6,
+      baseBranch: "feat1",
+    });
+    expect(await baselineOf(stacked), "retention may delete the upload, and then the parent").toBe(main);
   });
 });
 
@@ -578,6 +793,18 @@ describe("spending limits", () => {
       status: "failed",
       error: "Superseded by build #3",
     });
+  });
+
+  it("lets a push and a pull request with the same branch name run side by side", async () => {
+    render({ "a--a": WHITE });
+    const push = await upload(t, token, versionedStorybook("1", ["a--a"]), { branch: "main" });
+    const pr = await upload(t, token, versionedStorybook("2", ["a--a"]), { branch: "main", pr: 5 });
+    await upload(t, token, versionedStorybook("3", ["a--a"]), { branch: "main", pr: 5 });
+
+    const status = async (id: string) => (await detail(t, cookie, id)).build;
+    expect((await status(push.id)).status).toBe("capturing");
+    expect(await status(pr.id)).toMatchObject({ status: "failed", error: "Superseded by build #3" });
+    expect(t.terminatedWorkflows).toEqual([pr.id]);
   });
 
   it("adds no removed stories and copies no images into a build stopped while it compared", async () => {
