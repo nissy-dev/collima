@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Button, ButtonLink } from "./Button";
+import { DEMO_DIFF } from "./fixtures";
 
 const meta = {
   title: "Components/Button",
@@ -10,7 +11,7 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-const diffLabel = import.meta.env.VITE_DEMO_DIFF === "true" ? "Create a project" : "Create project";
+const diffLabel = DEMO_DIFF ? "Create a project" : "Create project";
 
 export const Default: Story = {};
 export const Primary: Story = { args: { variant: "primary", children: diffLabel } };

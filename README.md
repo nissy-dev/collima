@@ -165,6 +165,11 @@ VRT_URL=http://localhost:5173 VRT_TOKEN=vrt_... pnpm vrt   # build the Storybook
 
 CI (`.github/workflows/ci.yml`) does the same on pull requests from this repository, against the public demo with the secret `DEMO_VRT_TOKEN`. On `main`, the **Demo** workflow uploads the Storybook after it deploys.
 
+`pnpm video` records the walkthrough video at the top of this README against a fresh local deployment: it
+creates a project, uploads this Storybook on `main` as the baseline, uploads a changed one as a pull request and
+reviews it. It needs `DEV_USER` in `.dev.vars`, Chromium for Playwright
+(`pnpm exec playwright install chromium`) and `ffmpeg`. Run `pnpm video --help` for the options.
+
 ## License
 
 MIT

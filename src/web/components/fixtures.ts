@@ -1,5 +1,8 @@
 import type { ImageKind, Snapshot } from "../api";
 
+/** The public demo and the README video upload a second Storybook built with this, as a pull request with visual changes. */
+export const DEMO_DIFF = import.meta.env.VITE_DEMO_DIFF === "true";
+
 const svg = (body: string, width = 640, height = 120) =>
   `data:image/svg+xml,${encodeURIComponent(
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${body}</svg>`,

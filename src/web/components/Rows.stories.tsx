@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { SnapshotChip, StatusChip } from "./Chip";
-import { SAMPLE_SNAPSHOTS, sampleImageUrl } from "./fixtures";
+import { DEMO_DIFF, SAMPLE_SNAPSHOTS, sampleImageUrl } from "./fixtures";
 import { Row, RowMain, Rows, Thumb } from "./Rows";
 import { Muted } from "./Text";
 
@@ -14,11 +14,12 @@ export const Projects: Story = {
       <Row href="#design-system">
         <RowMain title="design-system" detail="acme/design-system" />
         <Muted>42 builds, last 3 hours ago</Muted>
-        <StatusChip status="pending" />
+        <StatusChip status={DEMO_DIFF ? "accepted" : "pending"} />
       </Row>
       <Row href="#checkout">
-        <RowMain title="checkout" />
-        <Muted>No builds yet</Muted>
+        <RowMain title="checkout" detail={DEMO_DIFF ? "acme/checkout" : undefined} />
+        <Muted>{DEMO_DIFF ? "3 builds, last 5 minutes ago" : "No builds yet"}</Muted>
+        {DEMO_DIFF && <StatusChip status="passed" />}
       </Row>
     </Rows>
   ),
