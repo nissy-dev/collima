@@ -8,7 +8,12 @@ import { McpSnippet } from "../components/SetupSnippet";
 import { Lede, Muted } from "../components/Text";
 import styles from "./TokensPage.module.css";
 
-function NewToken({ onCreated }: { onCreated: (token: string) => void }) {
+interface CreatedToken {
+  id: string;
+  token: string;
+}
+
+function NewToken({ onCreated }: { onCreated: (created: CreatedToken) => void }) {
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -16,9 +21,9 @@ function NewToken({ onCreated }: { onCreated: (token: string) => void }) {
     e.preventDefault();
     setError(null);
     try {
-      const res = await api<{ token: string }>("/api/tokens", { method: "POST", body: { name } });
+      const res = await api<CreatedToken>("/api/tokens", { method: "POST", body: { name } });
       setName("");
-      onCreated(res.token);
+      onCreated(res);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not create the token.");
     }
@@ -49,7 +54,8 @@ function NewToken({ onCreated }: { onCreated: (token: string) => void }) {
 
 export function TokensPage() {
   const { data, error, reload } = useResource<{ tokens: McpToken[] }>("/api/tokens");
-  const [created, setCreated] = useState<string | null>(null);
+  const [created, setCreated] = useState<CreatedToken | null>(null);
+  const [revokeError, setRevokeError] = useState<string | null>(null);
   if (error) {
     return (
       <Page>
@@ -61,8 +67,17 @@ export function TokensPage() {
 
   const revoke = async (token: McpToken) => {
     if (!confirm(`Revoke "${token.name}"? Whatever uses it stops working.`)) return;
-    await api(`/api/tokens/${token.id}`, { method: "DELETE" });
-    reload();
+    setRevokeError(null);
+    const forget = () => created?.id === token.id && setCreated(null);
+    try {
+      await api(`/api/tokens/${token.id}`, { method: "DELETE" });
+      forget();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) forget();
+      setRevokeError(err instanceof Error ? err.message : "Could not revoke the token.");
+    } finally {
+      reload();
+    }
   };
 
   return (
@@ -79,7 +94,8 @@ export function TokensPage() {
           reload();
         }}
       />
-      {created && <McpSnippet token={created} origin={location.origin} />}
+      {created && <McpSnippet token={created.token} origin={location.origin} />}
+      {revokeError && <ErrorNote>{revokeError}</ErrorNote>}
 
       {data.tokens.length === 0 && <Muted as="p">No MCP tokens yet.</Muted>}
       {data.tokens.length > 0 && (

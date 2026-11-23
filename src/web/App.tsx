@@ -1,6 +1,7 @@
+import { useEffect } from "react";
 import { Link, Route, Switch } from "wouter";
 import styles from "./App.module.css";
-import { api, type Me, useResource } from "./api";
+import { api, type Me, SIGNED_OUT_EVENT, useResource } from "./api";
 import { Button } from "./components/Button";
 import { Page } from "./components/Page";
 import { Lede, Muted } from "./components/Text";
@@ -39,7 +40,7 @@ function DemoApp({ projectId }: { projectId: string }) {
             params.id === projectId ? <ProjectPage id={projectId} readOnly /> : <NotFound homeLabel="demo" />
           }
         </Route>
-        <Route path="/builds/:id">{(params) => <BuildPage id={params.id} readOnly />}</Route>
+        <Route path="/builds/:id">{(params) => <BuildPage key={params.id} id={params.id} readOnly />}</Route>
         <Route>{() => <NotFound homeLabel="demo" />}</Route>
       </Switch>
     </>
@@ -48,6 +49,11 @@ function DemoApp({ projectId }: { projectId: string }) {
 
 export function App() {
   const { data: me, reload } = useResource<Me>("/api/me");
+  useEffect(() => {
+    const onSignedOut = () => void reload();
+    window.addEventListener(SIGNED_OUT_EVENT, onSignedOut);
+    return () => window.removeEventListener(SIGNED_OUT_EVENT, onSignedOut);
+  }, [reload]);
   if (!me) return null;
   if (!me.identity) {
     return me.demo.enabled ? (
@@ -80,8 +86,8 @@ export function App() {
       <UpdateNote available={me.updateAvailable} />
       <Switch>
         <Route path="/" component={ProjectsPage} />
-        <Route path="/projects/:id">{(p) => <ProjectPage id={p.id} />}</Route>
-        <Route path="/builds/:id">{(p) => <BuildPage id={p.id} />}</Route>
+        <Route path="/projects/:id">{(p) => <ProjectPage key={p.id} id={p.id} />}</Route>
+        <Route path="/builds/:id">{(p) => <BuildPage key={p.id} id={p.id} />}</Route>
         <Route path="/tokens" component={TokensPage} />
         <Route>{() => <NotFound homeLabel="projects" />}</Route>
       </Switch>

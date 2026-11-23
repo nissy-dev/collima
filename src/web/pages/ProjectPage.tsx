@@ -24,6 +24,8 @@ import { useDebounced, useSearchParam } from "../url";
 import styles from "./ProjectPage.module.css";
 
 const SEARCH_DELAY_MS = 300;
+/** MAX_BUILD_QUERY_LENGTH in src/worker/build-list.ts. */
+const MAX_SEARCH_LENGTH = 200;
 
 function ProjectHead({
   project,
@@ -85,7 +87,12 @@ function BuildFilters(props: {
 }) {
   return (
     <Toolbar>
-      <SearchBox label="Search branch, PR, commit or message" value={props.text} onChange={props.onText} />
+      <SearchBox
+        label="Search branch, PR, commit or message"
+        value={props.text}
+        onChange={props.onText}
+        maxLength={MAX_SEARCH_LENGTH}
+      />
       <select
         aria-label="Status"
         value={props.status}
@@ -151,19 +158,23 @@ function useLaterPages(
 ) {
   const [later, setLater] = useState<LoadedPages | null>(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const current = later?.path === path ? later : null;
   const next = current ? current.next : (first?.next ?? null);
   const loadMore = async () => {
     if (next === null) return;
     setLoading(true);
+    setError(null);
     try {
       const page = await api<BuildPage>(projectPath(id, readOnly, { ...filter, before: next }));
       setLater({ path, builds: [...(current?.builds ?? []), ...page.builds], next: page.next });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load older builds.");
     } finally {
       setLoading(false);
     }
   };
-  return { builds: current?.builds ?? [], next, loading, loadMore };
+  return { builds: current?.builds ?? [], next, loading, error, loadMore };
 }
 
 function EmptyBuilds({ filtered }: { filtered: boolean }) {
@@ -185,16 +196,26 @@ export function ProjectPage({ id, readOnly = false }: { id: string; readOnly?: b
   const later = useLaterPages(id, readOnly, filter, path, data);
   showsLaterPages.current = later.builds.length > 0;
 
+  const filtered = Boolean(filter.q || filter.status);
   if (error) {
     return (
       <Page>
         <ErrorNote>{error.message}</ErrorNote>
+        {filtered && (
+          <Button
+            onClick={() => {
+              setText("");
+              setStatus("");
+            }}
+          >
+            Clear the search
+          </Button>
+        )}
       </Page>
     );
   }
   if (!data) return null;
   const builds = [...data.builds, ...later.builds];
-  const filtered = Boolean(filter.q || filter.status);
 
   return (
     <Page>
@@ -211,6 +232,7 @@ export function ProjectPage({ id, readOnly = false }: { id: string; readOnly?: b
           ))}
         </Rows>
       )}
+      {later.error && <ErrorNote>{later.error}</ErrorNote>}
       {later.next !== null && (
         <div className={styles.more}>
           <Button onClick={later.loadMore} disabled={later.loading}>

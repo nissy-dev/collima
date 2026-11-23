@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, api, buildPath, imagePath, inProgress, projectPath, storybookPath, timeAgo } from "./api";
+import {
+  ApiError,
+  api,
+  buildPath,
+  imagePath,
+  inProgress,
+  projectPath,
+  SIGNED_OUT_EVENT,
+  storybookPath,
+  timeAgo,
+} from "./api";
 
 describe("resource paths", () => {
   it("keeps public demo reads on the isolated API", () => {
@@ -86,12 +96,27 @@ describe("api", () => {
   });
 
   it("turns an error response into an ApiError carrying the server's message", async () => {
+    vi.stubGlobal("window", new EventTarget());
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ error: "Project not found" }, { status: 404 })),
+    );
+    const error = await api("/api/projects/x").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 404, message: "Project not found" });
+  });
+
+  it("tells the app when the session is gone, so that it can show the sign-in page", async () => {
+    const page = new EventTarget();
+    const signedOut = vi.fn();
+    page.addEventListener(SIGNED_OUT_EVENT, signedOut);
+    vi.stubGlobal("window", page);
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => Response.json({ error: "Not signed in" }, { status: 401 })),
     );
     const error = await api("/api/projects").catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(ApiError);
     expect(error).toMatchObject({ status: 401, message: "Not signed in" });
+    expect(signedOut).toHaveBeenCalledOnce();
   });
 });

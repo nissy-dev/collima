@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Snapshot } from "./api";
-import { groupByTitle, listItems, matchesSnapshot } from "./snapshot-search";
+import { groupByTitle, listItems, matchesSnapshot, snapshotsIn } from "./snapshot-search";
 
 const snapshot = (id: number, title: string, name: string, storyId = `${title}--${name}`.toLowerCase()) =>
   ({ id, title, name, storyId }) as Snapshot;
@@ -49,5 +49,18 @@ describe("listItems", () => {
       "group",
       "snapshot",
     ]);
+  });
+});
+
+describe("snapshotsIn", () => {
+  it("keeps the viewer on the list it was opened from, with the newest data, after a review moves a snapshot out of its tab", () => {
+    const opened = [3, 1];
+    const reviewed = { ...snapshot(1, "A", "x"), review: "accepted" } as Snapshot;
+    const latest = [reviewed, snapshot(2, "A", "y"), snapshot(3, "B", "z")];
+    expect(snapshotsIn(latest, opened)).toEqual([latest[2], reviewed]);
+  });
+
+  it("skips a snapshot that is no longer in the build", () => {
+    expect(snapshotsIn([snapshot(1, "A", "x")], [1, 9]).map((s) => s.id)).toEqual([1]);
   });
 });

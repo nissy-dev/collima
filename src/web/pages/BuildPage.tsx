@@ -11,6 +11,7 @@ import {
   timeAgo,
   useResource,
 } from "../api";
+import { passedSummary } from "../build-summary";
 import { Button, ButtonLink } from "../components/Button";
 import { StatusChip } from "../components/Chip";
 import { ErrorNote } from "../components/ErrorNote";
@@ -20,7 +21,7 @@ import { SnapshotList } from "../components/SnapshotList";
 import { Tabs } from "../components/Tabs";
 import { Lede, Muted } from "../components/Text";
 import { type Review, Viewer } from "../components/Viewer";
-import { groupByTitle, matchesSnapshot } from "../snapshot-search";
+import { groupByTitle, matchesSnapshot, snapshotsIn } from "../snapshot-search";
 import { useSearchParam } from "../url";
 import styles from "./BuildPage.module.css";
 
@@ -145,7 +146,7 @@ function BuildNotes({ data, actionError }: { data: BuildDetail; actionError: str
       {build.error && <ErrorNote>{build.error}</ErrorNote>}
       {actionError && <ErrorNote>{actionError}</ErrorNote>}
       {running && <Progress done={done} total={snapshots.length} />}
-      {!running && build.status === "passed" && <Lede>All {counts.total} snapshots match the baseline.</Lede>}
+      {!running && build.status === "passed" && <Lede>{passedSummary(counts)}</Lede>}
     </>
   );
 }
@@ -192,15 +193,27 @@ function SnapshotFilters({ filter }: { filter: ReturnType<typeof useSnapshotFilt
   );
 }
 
+function useViewer(snapshots: Snapshot[], visible: Snapshot[]) {
+  const [opened, setOpened] = useState<{ id: number; ids: number[] } | null>(null);
+  const list = useMemo(() => (opened ? snapshotsIn(snapshots, opened.ids) : []), [snapshots, opened]);
+  return {
+    snapshot: list.find((s) => s.id === opened?.id) ?? null,
+    list,
+    open: (s: Snapshot) => setOpened({ id: s.id, ids: visible.map((v) => v.id) }),
+    navigate: (snapshotId: number) => setOpened((current) => current && { ...current, id: snapshotId }),
+    close: () => setOpened(null),
+  };
+}
+
 export function BuildPage({ id, readOnly = false }: { id: string; readOnly?: boolean }) {
   const { data, error, reload } = useResource<BuildDetail>(buildPath(id, readOnly), (d) =>
     inProgress(d.build.status),
   );
-  const [openId, setOpenId] = useState<number | null>(null);
   const { review, actionError } = useReview(id, reload);
   const snapshots = data?.snapshots ?? [];
   const filter = useSnapshotFilter(snapshots);
   const { visible } = filter;
+  const viewer = useViewer(snapshots, visible);
 
   if (error) {
     return (
@@ -212,7 +225,7 @@ export function BuildPage({ id, readOnly = false }: { id: string; readOnly?: boo
   if (!data) return null;
   const { build } = data;
   const reviewable = !readOnly && ["pending", "accepted", "rejected"].includes(build.status);
-  const open = openId === null ? null : (snapshots.find((s) => s.id === openId) ?? null);
+  const open = viewer.snapshot;
   const imageUrl = (snapshotId: number, kind: ImageKind) => imagePath(build.id, snapshotId, kind, readOnly);
   const thumbUrl = (s: Snapshot) => {
     if (s.image) return imageUrl(s.id, "current");
@@ -226,16 +239,17 @@ export function BuildPage({ id, readOnly = false }: { id: string; readOnly?: boo
 
       <SnapshotFilters filter={filter} />
 
-      <SnapshotList snapshots={visible} thumbUrl={thumbUrl} onOpen={(s) => setOpenId(s.id)} />
+      <SnapshotList snapshots={visible} thumbUrl={thumbUrl} onOpen={viewer.open} />
 
       {open && (
         <Viewer
           snapshot={open}
-          list={visible.some((s) => s.id === open.id) ? visible : snapshots}
+          list={viewer.list}
           imageUrl={imageUrl}
           canReview={reviewable}
-          onNavigate={setOpenId}
-          onClose={() => setOpenId(null)}
+          onNavigate={viewer.navigate}
+          onClose={viewer.close}
+          error={actionError}
           onReview={(value) => review([open.id], value)}
         />
       )}

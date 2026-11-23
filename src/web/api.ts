@@ -49,7 +49,6 @@ export interface Build {
   baseBranch: string;
   baselineBuildId: string | null;
   status: BuildStatus;
-  trustedCi: boolean;
   viewports: number[];
   error: string | null;
   createdAt: number;
@@ -138,12 +137,16 @@ export class ApiError extends Error {
   }
 }
 
+/** Sent on window when a request finds the session gone, so that the app can show the sign-in page. */
+export const SIGNED_OUT_EVENT = "collima:signed-out";
+
 export async function api<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
   const res = await fetch(path, {
     method: init?.method ?? "GET",
     headers: init?.body ? { "content-type": "application/json" } : undefined,
     body: init?.body ? JSON.stringify(init.body) : undefined,
   });
+  if (res.status === 401) window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
   const data = (await res.json().catch(() => ({}))) as { error?: string };
   if (!res.ok) throw new ApiError(res.status, data.error ?? `Request failed (${res.status})`);
   return data as T;

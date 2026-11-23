@@ -1,9 +1,15 @@
 import styles from "./SearchBox.module.css";
 
-export function SearchBox(props: { label: string; value: string; onChange: (value: string) => void }) {
+export function SearchBox(props: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  maxLength?: number;
+}) {
   return (
     <input
       type="search"
+      maxLength={props.maxLength}
       className={styles.search}
       aria-label={props.label}
       placeholder={props.label}

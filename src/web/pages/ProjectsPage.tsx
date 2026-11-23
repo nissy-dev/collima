@@ -7,6 +7,7 @@ import { Page, PageHead } from "../components/Page";
 import { Row, RowMain, Rows } from "../components/Rows";
 import { SetupSnippet } from "../components/SetupSnippet";
 import { Lede, Muted } from "../components/Text";
+import { PROJECT_ID_PATTERN } from "../project-id";
 import styles from "./ProjectsPage.module.css";
 
 function NewProject({ onCreated }: { onCreated: (token: string) => void }) {
@@ -32,7 +33,7 @@ function NewProject({ onCreated }: { onCreated: (token: string) => void }) {
     <form className={styles.form} onSubmit={submit}>
       <div className={styles.field}>
         <label htmlFor="p-id">Project ID</label>
-        <input id="p-id" placeholder="design-system" pattern="[a-z0-9][a-z0-9-]*" required {...field("id")} />
+        <input id="p-id" placeholder="design-system" pattern={PROJECT_ID_PATTERN} required {...field("id")} />
       </div>
       <div className={styles.field}>
         <label htmlFor="p-repo">GitHub repository</label>

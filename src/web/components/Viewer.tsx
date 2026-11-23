@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ImageKind, Snapshot } from "../api";
+import { shortcutKey } from "../shortcut";
 import { Button } from "./Button";
 import { cx } from "./cx";
 import { ErrorNote } from "./ErrorNote";
@@ -154,12 +155,33 @@ function ModeSwitch({ mode, onChange }: { mode: ViewerMode; onChange: (mode: Vie
 function useKeys(actions: Map<string, () => void>) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      actions.get(e.key)?.();
+      const key = shortcutKey(e);
+      if (key !== null) actions.get(key)?.();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [actions]);
+}
+
+/** A modal <dialog> keeps focus inside, makes the page behind it inert and returns focus when it closes. */
+function useModal(onClose: () => void) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog || dialog.open) return;
+    const opener = document.activeElement;
+    dialog.showModal();
+    dialog.focus();
+    return () => {
+      dialog.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
+  }, []);
+  const onCancel = (event: React.SyntheticEvent) => {
+    event.preventDefault();
+    onClose();
+  };
+  return { ref, onCancel };
 }
 
 export function Viewer(props: {
@@ -171,8 +193,10 @@ export function Viewer(props: {
   onNavigate: (id: number) => void;
   onClose: () => void;
   onReview: (value: Review) => void;
+  error?: string | null;
 }) {
   const { snapshot: s, list, imageUrl, onNavigate, onClose, onReview } = props;
+  const modal = useModal(onClose);
   const comparable = s.status === "changed" && s.baseline && s.image;
   const [mode, setMode] = useState<ViewerMode>(props.initialMode ?? "diff");
   const index = list.findIndex((x) => x.id === s.id);
@@ -195,7 +219,6 @@ export function Viewer(props: {
       const next = () => go(1);
       const previous = () => go(-1);
       const keys = new Map<string, () => void>([
-        ["Escape", onClose],
         ["ArrowRight", next],
         ["j", next],
         ["ArrowLeft", previous],
@@ -209,11 +232,17 @@ export function Viewer(props: {
         keys.set("r", () => toggle("rejected"));
       }
       return keys;
-    }, [go, onClose, toggle, reviewable]),
+    }, [go, toggle, reviewable]),
   );
 
   return (
-    <div className={styles.viewer} role="dialog" aria-modal="true" aria-label={`${s.title} ${s.name}`}>
+    <dialog
+      ref={modal.ref}
+      className={styles.viewer}
+      aria-label={`${s.title} ${s.name}`}
+      tabIndex={-1}
+      onCancel={modal.onCancel}
+    >
       <header className={styles.bar}>
         <Button variant="quiet" onClick={onClose}>
           Close
@@ -234,6 +263,11 @@ export function Viewer(props: {
         </Button>
         {reviewable && <ReviewButtons review={s.review} onToggle={toggle} />}
       </header>
+      {props.error && (
+        <div className={styles.error}>
+          <ErrorNote>{props.error}</ErrorNote>
+        </div>
+      )}
       <div className={styles.stage}>
         <Stage snapshot={s} mode={mode} imageUrl={imageUrl} />
       </div>
@@ -241,6 +275,6 @@ export function Viewer(props: {
         {s.reviewedBy ? `${s.review === "accepted" ? "Accepted" : "Rejected"} by ${s.reviewedBy}. ` : ""}
         Keys: arrows to move, A to accept, R to reject, 1–3 to switch view, Esc to close.
       </footer>
-    </div>
+    </dialog>
   );
 }

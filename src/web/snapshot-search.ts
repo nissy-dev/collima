@@ -27,6 +27,12 @@ export function groupByTitle(snapshots: Snapshot[]): SnapshotGroup[] {
   return [...groups].map(([title, list]) => ({ title, snapshots: list }));
 }
 
+/** The snapshots with these ids, in this order, taken from the newest list. */
+export function snapshotsIn(snapshots: Snapshot[], ids: number[]): Snapshot[] {
+  const byId = new Map(snapshots.map((s) => [s.id, s]));
+  return ids.flatMap((id) => byId.get(id) ?? []);
+}
+
 export function listItems(groups: SnapshotGroup[], folded: ReadonlySet<string>): ListItem[] {
   return groups.flatMap((group): ListItem[] => {
     const isFolded = folded.has(group.title);

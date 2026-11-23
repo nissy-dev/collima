@@ -13,6 +13,13 @@ const LOGIN_ERRORS: Record<string, string> = {
   state: "The sign-in link expired. Try again.",
 };
 
+/** The page the person was opening, without the sign-in error that brought them back here. */
+function currentPage(): string {
+  const url = new URL(location.href);
+  url.searchParams.delete("error");
+  return url.pathname === "/login" ? "/" : url.pathname + url.search;
+}
+
 export function LoginPage({ me, onDone }: { me: Me; onDone: () => void }) {
   const [error, setError] = useState<string | null>(
     LOGIN_ERRORS[new URLSearchParams(location.search).get("error") ?? ""] ?? null,
@@ -21,7 +28,7 @@ export function LoginPage({ me, onDone }: { me: Me; onDone: () => void }) {
   const continueLocally = async () => {
     try {
       await api("/api/auth/dev", { method: "POST" });
-      history.replaceState(null, "", "/");
+      history.replaceState(null, "", currentPage());
       onDone();
     } catch {
       setError("Could not sign in. Check DEV_USER in .dev.vars.");
@@ -35,7 +42,7 @@ export function LoginPage({ me, onDone }: { me: Me; onDone: () => void }) {
       <Muted as="p">Sign in to review screenshots.</Muted>
       {error && <ErrorNote>{error}</ErrorNote>}
       {me.auth.github && (
-        <ButtonLink variant="primary" block href="/auth/github">
+        <ButtonLink variant="primary" block href={`/auth/github?next=${encodeURIComponent(currentPage())}`}>
           Sign in with GitHub
         </ButtonLink>
       )}
