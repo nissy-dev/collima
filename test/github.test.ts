@@ -23,7 +23,6 @@ const buildRow = (over: Partial<BuildRow> = {}) =>
     commit_sha: "0123456789abcdef",
     pr_number: null,
     status: "passed",
-    trusted_ci: 1,
     error: null,
     ...over,
   }) as BuildRow;
@@ -106,17 +105,17 @@ describe("reportToGitHub", () => {
     vi.restoreAllMocks();
   });
 
-  it("does nothing without a token, repository or trusted build provenance", async () => {
+  it("does nothing without a token or repository", async () => {
     await reportToGitHub({} as Env, project, buildRow(), counts(), URL_);
     await reportToGitHub(env, { ...project, repo: null }, buildRow(), counts(), URL_);
-    await reportToGitHub(env, project, buildRow({ trusted_ci: 0 }), counts(), URL_);
     expect(calls).toEqual([]);
   });
 
-  it("reports an untrusted result after a human review, including an undo to pending", async () => {
-    await reportToGitHub(env, project, buildRow({ trusted_ci: 0, status: "accepted" }), counts(), URL_);
-    await reportToGitHub(env, project, buildRow({ trusted_ci: 0, status: "pending" }), counts(), URL_, true);
-    expect(calls.map((call) => call.body?.state)).toEqual(["success", "pending"]);
+  it("reports every result, before and after a review", async () => {
+    await reportToGitHub(env, project, buildRow({ status: "pending" }), counts(), URL_);
+    await reportToGitHub(env, project, buildRow({ status: "accepted" }), counts(), URL_);
+    await reportToGitHub(env, project, buildRow({ status: "pending" }), counts(), URL_);
+    expect(calls.map((call) => call.body?.state)).toEqual(["pending", "success", "pending"]);
   });
 
   it("sets a commit status that links to the build", async () => {

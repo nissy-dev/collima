@@ -43,8 +43,8 @@ describe("GitHub sign-in", () => {
     );
   });
 
-  async function signIn() {
-    const start = await call(t, "/auth/github");
+  async function signIn(startPath = "/auth/github") {
+    const start = await call(t, startPath);
     expect(start.status).toBe(302);
     const authorize = new URL(start.headers.get("location")!);
     expect(authorize.origin + authorize.pathname).toBe("https://github.com/login/oauth/authorize");
@@ -52,7 +52,9 @@ describe("GitHub sign-in", () => {
     expect(authorize.searchParams.get("redirect_uri")).toBe("https://vrt.test/auth/github/callback");
     const state = authorize.searchParams.get("state")!;
     return call(t, `/auth/github/callback?code=the-code&state=${state}`, {
-      cookie: cookieFrom(start, "vrt_oauth_state"),
+      cookie: [cookieFrom(start, "vrt_oauth_state"), cookieFrom(start, "vrt_oauth_next")]
+        .filter(Boolean)
+        .join("; "),
     });
   }
 
@@ -93,6 +95,24 @@ describe("GitHub sign-in", () => {
     const res = await signIn();
     expect(res.headers.get("location")).toBe("/login?error=forbidden");
     expect(cookieFrom(res, "vrt_session")).toBeUndefined();
+  });
+
+  it("returns to the page the person was opening", async () => {
+    t.env.GITHUB_ALLOWED_USERS = "octocat";
+    const res = await signIn(`/auth/github?next=${encodeURIComponent("/builds/abc?q=button")}`);
+    expect(res.headers.get("location")).toBe("/builds/abc?q=button");
+  });
+
+  it.each([
+    "https://evil.example/",
+    "//evil.example/",
+    "/\\evil.example/",
+    "javascript:alert(1)",
+    "builds/abc",
+  ])("goes to the home page instead of %s", async (next) => {
+    t.env.GITHUB_ALLOWED_USERS = "octocat";
+    const res = await signIn(`/auth/github?next=${encodeURIComponent(next)}`);
+    expect(res.headers.get("location")).toBe("/");
   });
 
   it("refuses a callback whose state does not match the one it issued", async () => {

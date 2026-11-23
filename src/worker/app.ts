@@ -11,12 +11,11 @@ import {
   resolveIdentity,
 } from "./auth";
 import { type BuildPage, listBuilds, parseBuildQuery } from "./build-list";
-import { ciProvenanceAudience, verifyCiProvenance } from "./ci-provenance";
 import { demoAvailability, latestDemoBuildId, readDemoBuild, readDemoImage, readDemoProject } from "./demo";
 import type { ApiTokenRow, BuildRow, Env, ProjectRow, SnapshotRow } from "./env";
 import { browserMsToday, limits } from "./limits";
 import { MCP_TOKEN_PREFIX, mcp } from "./mcp";
-import { buildUrl, countSnapshots, getBuild, isReviewable, reviewSnapshots } from "./pipeline";
+import { buildUrl, countSnapshots, isReviewable, reviewSnapshots } from "./pipeline";
 import { getManifest, IMAGE_KINDS, type ImageKind, keys, type Manifest, storybookToken } from "./storage";
 import { templateUpdateAvailable } from "./template-update";
 import { contentTypeFor, now, randomHex, safeEqual, sha256Hex } from "./util";
@@ -45,6 +44,9 @@ const COMMIT_RE = /^[0-9a-f]{7,64}$/i;
 const PROJECT_ID_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const MAX_FILES = 20_000;
 const MAX_FILE_BYTES = 95 * 1024 * 1024;
+const MAX_PATH_LENGTH = 1024;
+/** The manifest is kept in memory while a build runs and while its Storybook is served. */
+const MAX_MANIFEST_CHARS = 4 * 1024 * 1024;
 const MAX_API_TOKENS = 100;
 
 function publicOrigin(env: Env, req: Request): string {
@@ -128,8 +130,8 @@ interface BuildRequest {
   pr?: number;
   baseBranch?: string;
   viewports: number[];
-  provenance: unknown;
   manifest: Manifest;
+  uploadKey?: string;
 }
 
 function checkCommitAndBranch(body: JsonObject): { branch: string; commit: string } {
@@ -158,6 +160,8 @@ function fileEntry(value: unknown): FileEntry {
   if (typeof f.path !== "string" || typeof f.hash !== "string" || !HASH_RE.test(f.hash)) {
     throw badRequest(`Invalid file entry: ${String(f.path)}`);
   }
+  if (f.path.length > MAX_PATH_LENGTH)
+    throw badRequest(`File path longer than ${MAX_PATH_LENGTH} characters`);
   if (f.path.split("/").includes("..")) throw badRequest(`Invalid file entry: ${f.path}`);
   const size = Number(f.size) || 0;
   if (size > MAX_FILE_BYTES) throw badRequest(`File too large: ${f.path}`);
@@ -182,6 +186,9 @@ function manifestOf(files: unknown, maxBuildBytes: number): Manifest {
   if (!manifest["index.json"] || !manifest["iframe.html"]) {
     throw badRequest("Not a Storybook build: index.json and iframe.html are required (Storybook 7+)");
   }
+  if (JSON.stringify(manifest).length > MAX_MANIFEST_CHARS) {
+    throw badRequest(`The list of files is larger than ${MAX_MANIFEST_CHARS / 1024 / 1024} MB`);
+  }
   return manifest;
 }
 
@@ -202,9 +209,9 @@ function parseBuildRequest(body: JsonObject, maxBuildBytes: number): BuildReques
     manifest: manifestOf(body.files, maxBuildBytes),
     viewports: viewportsOf(body.viewports),
     message: optionalString(body.message, "message"),
-    pr: Number.isInteger(body.pr) ? (body.pr as number) : undefined,
+    pr: Number.isInteger(body.pr) && (body.pr as number) > 0 ? (body.pr as number) : undefined,
     baseBranch: optionalString(body.baseBranch, "baseBranch", 255),
-    provenance: body.provenance,
+    uploadKey: optionalString(body.uploadKey, "uploadKey", 64),
   };
 }
 
@@ -217,65 +224,76 @@ async function extendFileRetention(env: Env, projectId: string, hashes: string[]
     .run();
 }
 
-async function hasTrustedCiProvenance(
+interface DeclaredBuild {
+  id: string;
+  number: number;
+}
+
+async function uploadWithKey(env: Env, projectId: string, uploadKey: string | undefined) {
+  if (!uploadKey) return null;
+  return env.DB.prepare("SELECT id, number FROM builds WHERE project_id = ? AND upload_key = ?")
+    .bind(projectId, uploadKey)
+    .first<DeclaredBuild>();
+}
+
+async function insertBuild(
   env: Env,
   project: ProjectRow,
-  origin: string,
   request: BuildRequest,
-): Promise<boolean> {
-  const { provenance, manifest, ...declared } = request;
-  if (provenance === undefined) return false;
-  if (typeof provenance !== "string" || provenance.length > 16_384) throw badRequest("Invalid CI provenance");
-  const declaration = {
-    ...declared,
-    files: Object.entries(manifest).map(([path, hash]) => ({ path, hash })),
-  };
-  const audience = await ciProvenanceAudience(origin, declaration);
-  if (!(await verifyCiProvenance(env, provenance, project, audience, declaration))) {
-    throw new HTTPException(403, { message: "Invalid CI provenance" });
+  origin: string,
+): Promise<DeclaredBuild> {
+  const { manifest, viewports } = request;
+  const id = randomHex(8);
+  await env.BUCKET.put(keys.manifest(id), JSON.stringify(manifest), {
+    httpMetadata: { contentType: "application/json" },
+  });
+  const contentHash = await sha256Hex(
+    JSON.stringify([Object.entries(manifest).sort(([a], [b]) => (a < b ? -1 : 1)), [...viewports].sort()]),
+  );
+  try {
+    const inserted = await env.DB.prepare(
+      `INSERT INTO builds (id, project_id, number, branch, commit_sha, commit_message, pr_number,
+                           base_branch, status, viewports, origin, created_at, content_hash, upload_key)
+       SELECT ?, ?, COALESCE(MAX(number), 0) + 1, ?, ?, ?, ?, ?, 'uploading', ?, ?, ?, ?, ?
+       FROM builds WHERE project_id = ?
+       RETURNING number`,
+    )
+      .bind(
+        id,
+        project.id,
+        request.branch,
+        request.commit,
+        request.message?.slice(0, 500) ?? null,
+        request.pr ?? null,
+        request.baseBranch || project.default_branch,
+        JSON.stringify(viewports),
+        origin,
+        now(),
+        contentHash,
+        request.uploadKey ?? null,
+        project.id,
+      )
+      .first<{ number: number }>();
+    return { id, number: inserted?.number ?? 0 };
+  } catch (err) {
+    // The same upload sent twice at once: the first insert wins.
+    const existing = await uploadWithKey(env, project.id, request.uploadKey);
+    if (!existing) throw err;
+    await env.BUCKET.delete(keys.manifest(id));
+    return existing;
   }
-  return true;
 }
 
 ci.post("/builds", async (c) => {
   const project = c.var.project;
   const request = parseBuildRequest(await readJson(c), limits(c.env).maxBuildBytes);
   const origin = publicOrigin(c.env, c.req.raw);
-  const trustedCi = await hasTrustedCiProvenance(c.env, project, origin, request);
-  const { manifest, viewports } = request;
+  const build =
+    (await uploadWithKey(c.env, project.id, request.uploadKey)) ??
+    (await insertBuild(c.env, project, request, origin));
+  const { id } = build;
 
-  const id = randomHex(8);
-  await c.env.BUCKET.put(keys.manifest(id), JSON.stringify(manifest), {
-    httpMetadata: { contentType: "application/json" },
-  });
-  const contentHash = await sha256Hex(
-    JSON.stringify([Object.entries(manifest).sort(([a], [b]) => (a < b ? -1 : 1)), [...viewports].sort()]),
-  );
-  const inserted = await c.env.DB.prepare(
-    `INSERT INTO builds (id, project_id, number, branch, commit_sha, commit_message, pr_number,
-                         base_branch, status, viewports, origin, trusted_ci, created_at, content_hash)
-     SELECT ?, ?, COALESCE(MAX(number), 0) + 1, ?, ?, ?, ?, ?, 'uploading', ?, ?, ?, ?, ?
-     FROM builds WHERE project_id = ?
-     RETURNING number`,
-  )
-    .bind(
-      id,
-      project.id,
-      request.branch,
-      request.commit,
-      request.message?.slice(0, 500) ?? null,
-      request.pr ?? null,
-      request.baseBranch || project.default_branch,
-      JSON.stringify(viewports),
-      origin,
-      trustedCi ? 1 : 0,
-      now(),
-      contentHash,
-      project.id,
-    )
-    .first<{ number: number }>();
-
-  const hashes = [...new Set(Object.values(manifest))];
+  const hashes = [...new Set(Object.values(request.manifest))];
   await extendFileRetention(c.env, project.id, hashes);
   const { results } = await c.env.DB.prepare(
     `SELECT value AS hash FROM json_each(?)
@@ -286,7 +304,7 @@ ci.post("/builds", async (c) => {
 
   return c.json({
     id,
-    number: inserted?.number ?? 0,
+    number: build.number,
     missing: results.map((r) => r.hash),
     url: `${origin}/builds/${id}`,
   });
@@ -383,13 +401,32 @@ ci.post("/builds/:id/finalize", async (c) => {
 
   if (await claimUploadingBuild(c.env, build.id)) {
     await supersedeOlderBuilds(c.env, build);
-    await c.env.CAPTURE_WORKFLOW.create({
-      id: build.id,
-      params: { buildId: build.id },
-    });
+    await startCapture(c.env, build.id);
   }
   return c.json({ ok: true, url: buildUrl(build) });
 });
+
+async function workflowExists(env: Env, id: string): Promise<boolean> {
+  try {
+    await env.CAPTURE_WORKFLOW.get(id);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A build left capturing without an instance would never finish, so a failed start hands it back to finalize. */
+async function startCapture(env: Env, id: string): Promise<void> {
+  try {
+    await env.CAPTURE_WORKFLOW.create({ id, params: { buildId: id } });
+  } catch (err) {
+    if (await workflowExists(env, id)) return;
+    await env.DB.prepare("UPDATE builds SET status = 'uploading' WHERE id = ? AND status = 'capturing'")
+      .bind(id)
+      .run();
+    throw err;
+  }
+}
 
 ci.get("/builds/:id", async (c) => {
   const build = await ciBuild(c, c.req.param("id"));
@@ -432,7 +469,10 @@ app.get("/_sb/:buildId/:token/*", async (c) => {
   if (!hash) return c.text("Not found", 404);
   if (c.req.header("if-none-match") === `"${hash}"`) return c.body(null, 304);
 
-  const build = await getBuild(c.env, buildId);
+  const build = await c.env.DB.prepare("SELECT project_id FROM builds WHERE id = ?")
+    .bind(buildId)
+    .first<{ project_id: string }>();
+  if (!build) return c.text("Not found", 404);
   const obj = await c.env.BUCKET.get(keys.file(build.project_id, hash));
   if (!obj) return c.text("Not found", 404);
 
@@ -512,7 +552,6 @@ function publicBuild(b: BuildRow) {
     baseBranch: b.base_branch,
     baselineBuildId: b.baseline_build_id,
     status: b.status,
-    trustedCi: b.trusted_ci === 1,
     viewports: JSON.parse(b.viewports) as number[],
     error: b.error,
     createdAt: b.created_at,

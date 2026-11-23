@@ -41,7 +41,6 @@ const BUILT = {
 describe("demo deployment", () => {
   it("leaves main uploads to the demo deployment, so CI never queues behind it and gets cancelled", () => {
     expect(workflow("demo")).toContain("group: collima-demo-main-writer");
-    expect(workflow("demo")).toMatch(/id-token: write/);
     const vrtJob = workflow("ci").split(/\n {2}vrt:\n/)[1] ?? "";
     expect(vrtJob).toContain("github.event_name == 'pull_request'");
     expect(vrtJob).not.toContain("github.event_name == 'push'");
@@ -52,9 +51,11 @@ describe("demo deployment", () => {
     expect(demoDeploy).toContain('"375,1280"');
     expect(demoDeploy).toContain('await upload("main")');
     expect(demoDeploy).toContain('VITE_DEMO_DIFF: "true"');
-    expect(demoDeploy).toContain('await upload("demo-diff", {');
-    expect(demoDeploy).toContain('ACTIONS_ID_TOKEN_REQUEST_URL: ""');
-    expect(demoDeploy).toContain('ACTIONS_ID_TOKEN_REQUEST_TOKEN: ""');
+    expect(demoDeploy).toContain('await upload("demo-diff")');
+  });
+
+  it("asks GitHub for no OIDC token: the upload token is the only CI credential", () => {
+    for (const name of ["ci", "demo", "e2e"]) expect(workflow(name)).not.toContain("id-token");
   });
 
   it("uses persistent fixed-name resources and enables one public project", () => {

@@ -1,9 +1,10 @@
 import type { Env } from "./env";
 import { DAY_MS, limits } from "./limits";
-import { keys } from "./storage";
+import { getManifest, keys } from "./storage";
 
 const MAX_BUILDS_PER_RUN = 25;
 const MAX_FILES_PER_RUN = 5000;
+const MAX_OLD_BUILDS_PER_RUN = 200;
 const R2_MAX_KEYS_PER_DELETE = 1000;
 
 /**
@@ -81,29 +82,51 @@ export async function cleanup(env: Env, nowMs = Date.now()) {
     await env.DB.prepare("DELETE FROM builds WHERE id = ?").bind(build.id).run();
   }
 
-  // A later build that reuses a file refreshes last_used_at.
-  const { results: staleFiles } = await env.DB.prepare(
-    "SELECT project_id, hash FROM files WHERE last_used_at < ? LIMIT ?",
-  )
-    .bind(nowMs - retentionDays * DAY_MS, MAX_FILES_PER_RUN)
-    .all<{ project_id: string; hash: string }>();
-  await deleteKeys(
-    env,
-    staleFiles.map((f) => keys.file(f.project_id, f.hash)),
-  );
-  for (let i = 0; i < staleFiles.length; i += 50) {
-    await env.DB.batch(
-      staleFiles
-        .slice(i, i + 50)
-        .map((f) =>
-          env.DB.prepare("DELETE FROM files WHERE project_id = ? AND hash = ?").bind(f.project_id, f.hash),
-        ),
-    );
-  }
+  const cutoff = nowMs - retentionDays * DAY_MS;
+  const files = (await refreshFilesOfOldBuilds(env, cutoff, nowMs)) ? await deleteStaleFiles(env, cutoff) : 0;
 
   await env.DB.prepare("DELETE FROM usage WHERE day < ?")
     .bind(new Date(nowMs - 90 * DAY_MS).toISOString().slice(0, 10))
     .run();
 
-  return { builds: expired.length, objects, files: staleFiles.length };
+  return { builds: expired.length, objects, files };
+}
+
+/**
+ * An upload refreshes last_used_at of its files, so only builds older than the cutoff can still use a
+ * stale file. Returns false when there are too many of them to read in one run.
+ */
+async function refreshFilesOfOldBuilds(env: Env, cutoff: number, nowMs: number): Promise<boolean> {
+  const { results } = await env.DB.prepare("SELECT id, project_id FROM builds WHERE created_at < ? LIMIT ?")
+    .bind(cutoff, MAX_OLD_BUILDS_PER_RUN + 1)
+    .all<{ id: string; project_id: string }>();
+  if (results.length > MAX_OLD_BUILDS_PER_RUN) return false;
+  for (const build of results) {
+    const manifest = await getManifest(env, build.id);
+    if (!manifest) continue;
+    await env.DB.prepare(
+      `UPDATE files SET last_used_at = ?
+       WHERE project_id = ? AND hash IN (SELECT value FROM json_each(?))`,
+    )
+      .bind(nowMs, build.project_id, JSON.stringify([...new Set(Object.values(manifest))]))
+      .run();
+  }
+  return true;
+}
+
+/** The row goes first, in one statement that rechecks the age, so a file an upload just refreshed stays. */
+async function deleteStaleFiles(env: Env, cutoff: number): Promise<number> {
+  const { results } = await env.DB.prepare(
+    `DELETE FROM files
+     WHERE (project_id, hash) IN (SELECT project_id, hash FROM files WHERE last_used_at < ?1 LIMIT ?2)
+       AND last_used_at < ?1
+     RETURNING project_id, hash`,
+  )
+    .bind(cutoff, MAX_FILES_PER_RUN)
+    .all<{ project_id: string; hash: string }>();
+  await deleteKeys(
+    env,
+    results.map((f) => keys.file(f.project_id, f.hash)),
+  );
+  return results.length;
 }

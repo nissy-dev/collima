@@ -1,6 +1,6 @@
 # 0005. Require trusted CI provenance for automatic decisions
 
-- Status: Implemented
+- Status: Superseded by 0007
 - Date: 2026-11-21
 
 ## Problem
@@ -29,7 +29,7 @@ OIDC verification uses one JWKS lookup with caching and no browser or storage wo
 
 ## Verification
 
-- `test/provenance.test.ts` — verifies GitHub issuer, repository and audience bindings and rejects mismatches
+- test/provenance.test.ts, removed by design 0007 — verifies GitHub issuer, repository and audience bindings and rejects mismatches
 - `test/pipeline.test.ts` — untrusted default-branch uploads need review while trusted uploads retain automatic acceptance
 - `test/github.test.ts` — unreviewed untrusted results are never reported, while human-reviewed or trusted results are
 - `test/node/cli.test.mjs` — the CLI requests an OIDC token only in GitHub Actions and binds it to the exact outgoing upload

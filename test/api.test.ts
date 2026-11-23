@@ -475,6 +475,18 @@ describe("uploading a build", () => {
     ["a file entry that is not an object", { branch: "main", commit: "abc1234", files: [...valid, null] }],
     ["viewports that are not a list", { branch: "main", commit: "abc1234", files: valid, viewports: 1280 }],
     [
+      "a path of more than 1,024 characters",
+      { branch: "main", commit: "abc1234", files: [...valid, entry("x".repeat(1025))] },
+    ],
+    [
+      "a list of files that takes more than 4 MB",
+      {
+        branch: "main",
+        commit: "abc1234",
+        files: [...valid, ...Array.from({ length: 4200 }, (_, i) => entry(`${i}/${"x".repeat(1000)}`))],
+      },
+    ],
+    [
       "too many viewports",
       {
         branch: "main",
@@ -489,29 +501,25 @@ describe("uploading a build", () => {
     expect((await json(res)).error).toEqual(expect.any(String));
   });
 
-  it("rejects invalid supplied CI provenance before creating a build", async () => {
-    const res = await create({
-      branch: "main",
-      commit: "abc1234",
-      files: valid,
-      provenance: "not-a-jwt",
-    });
-    expect(res.status).toBe(403);
-    expect(await json(res)).toEqual({ error: "Invalid CI provenance" });
+  it("answers a create request sent again with the same upload key with the same build", async () => {
+    const body = { branch: "main", commit: "abc1234", files: valid, uploadKey: "8c6c4a1e-run-1" };
+    const first = await json(await create(body));
+    const again = await json(await create(body));
+    const other = await json(await create({ ...body, uploadKey: "8c6c4a1e-run-2" }));
+
+    expect(again).toEqual(first);
+    expect(other.id).not.toBe(first.id);
     const row = await t.env.DB.prepare("SELECT COUNT(*) AS n FROM builds").first<{ n: number }>();
-    expect(row?.n).toBe(0);
+    expect(row?.n).toBe(2);
   });
 
-  it("rejects malformed CI provenance", async () => {
-    const res = await create({
-      branch: "main",
-      commit: "abc1234",
-      files: valid,
-      provenance: 123,
-    });
-    expect(res.status).toBe(400);
-    expect(await json(res)).toEqual({ error: "Invalid CI provenance" });
-  });
+  it.each([["not-a-jwt"], [123]])(
+    "ignores the provenance field an older CLI sends (%o)",
+    async (provenance) => {
+      const res = await create({ branch: "main", commit: "abc1234", files: valid, provenance });
+      expect(res.status).toBe(200);
+    },
+  );
 
   it("rejects a Storybook above MAX_BUILD_MB", async () => {
     t.env.MAX_BUILD_MB = "1";
@@ -798,7 +806,7 @@ describe("errors and framing", () => {
   ])("refuses a review with %s", async (_name, body) => {
     const token = await createProject(t, cookie);
     fake.renders.set("a--a", await solid(10, 10, [0, 0, 0]));
-    const id = await build(t, token, storybook({ "a--a": {} }), { branch: "feature", trustedCi: false });
+    const id = await build(t, token, storybook({ "a--a": {} }), { branch: "feature" });
     const res = await call(t, `/api/builds/${id}/review`, { method: "POST", cookie, body });
     expect(res.status).toBe(400);
   });

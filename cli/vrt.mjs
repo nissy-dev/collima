@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // No dependencies. Requires Node.js 20+.
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
@@ -60,7 +60,8 @@ function detectGit() {
 async function listFiles(dir) {
   const out = [];
   for (const entry of await readdir(dir, { withFileTypes: true, recursive: true })) {
-    if (entry.isFile()) out.push(join(entry.parentPath, entry.name));
+    const path = join(entry.parentPath, entry.name);
+    if (entry.isFile() || (entry.isSymbolicLink() && (await stat(path)).isFile())) out.push(path);
   }
   return out;
 }
@@ -133,17 +134,21 @@ async function attempt(url, path, init) {
   try {
     const res = await fetch(`${url}/api/ci${path}`, init);
     const text = await res.text();
+    const retry = res.status >= 500 || res.status === 429;
     let data;
     try {
       data = JSON.parse(text);
     } catch {
-      data = { error: `Unexpected response (HTTP ${res.status}). Is ${url} a collima deployment?` };
+      return {
+        error: new Error(
+          `Unexpected response (HTTP ${res.status}). Is ${url} a collima deployment? Behind Cloudflare ` +
+            "Access, set CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET to a service token.",
+        ),
+        retry,
+      };
     }
     if (res.ok) return { data };
-    return {
-      error: new Error(data.error || `HTTP ${res.status}`),
-      retry: res.status >= 500 || res.status === 429,
-    };
+    return { error: new Error(data.error || `HTTP ${res.status}`), retry };
   } catch (error) {
     return { error, retry: true };
   }
@@ -179,36 +184,6 @@ async function describeFiles(dir) {
   return { files, byHash };
 }
 
-function provenanceAudience(origin, meta, files) {
-  const canonicalOrigin = new URL(origin).origin;
-  const sorted = files.map(({ path, hash }) => [path, hash]).sort(([a], [b]) => (a < b ? -1 : 1));
-  const declaration = [
-    canonicalOrigin,
-    meta.branch,
-    meta.commit,
-    meta.message ?? null,
-    meta.pr ?? null,
-    meta.baseBranch ?? null,
-    meta.viewports ?? [1280],
-    sorted,
-  ];
-  const digest = createHash("sha256").update(JSON.stringify(declaration)).digest("hex");
-  return `collima:${canonicalOrigin}:${digest}`;
-}
-
-async function githubCiProvenance(origin, meta, files) {
-  const requestUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
-  const requestToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
-  if (!requestUrl || !requestToken) return undefined;
-  const url = new URL(requestUrl);
-  url.searchParams.set("audience", provenanceAudience(origin, meta, files));
-  const response = await fetch(url, { headers: { authorization: `Bearer ${requestToken}` } });
-  if (!response.ok) throw new Error(`GitHub OIDC token request failed (HTTP ${response.status})`);
-  const body = await response.json();
-  if (typeof body.value !== "string" || !body.value) throw new Error("GitHub OIDC response was invalid");
-  return body.value;
-}
-
 async function waitForResult(call, build, exitZeroOnChanges) {
   const started = Date.now();
   let last = "";
@@ -241,8 +216,7 @@ async function main() {
   const { files, byHash } = await describeFiles(options.dir);
   console.log(`Found ${files.length} files in ${options.dir}`);
 
-  const provenance = await githubCiProvenance(options.url, options.meta, files);
-  const build = await call("POST", "/builds", { ...options.meta, files, provenance });
+  const build = await call("POST", "/builds", { ...options.meta, files, uploadKey: randomUUID() });
   console.log(`Build #${build.number}: uploading ${build.missing.length} new files`);
 
   const queue = [...build.missing];

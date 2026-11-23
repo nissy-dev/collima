@@ -10,12 +10,14 @@ to send builds.
    - **Project ID**: lowercase letters, digits and hyphens, for example `design-system`. It appears in
      URLs and cannot be changed.
    - **GitHub repository** (optional): `owner/name`. Commit statuses and pull request comments go to
-     this repository, and trusted GitHub Actions uploads must come from it.
-   - **Default branch**: the branch whose builds become the baseline, usually `main`.
+     this repository.
+   - **Default branch**: the branch whose builds become the baseline, usually `main`. Its builds are
+     accepted automatically, except builds of a pull request.
 3. Choose **Create project**. The page shows the upload token and the workflow steps to add.
 
 The upload token is shown only once. Save it as the secret `VRT_TOKEN` of the repository you want to
-test. If it is lost or leaked, open the project and choose **Replace upload token**: the old token
+test. Whoever has it can upload builds, including default-branch builds that become the baseline, so
+keep it out of logs and code. If it is lost or leaked, open the project and choose **Replace upload token**: the old token
 stops working at once, so update the secret before the next CI run.
 
 ## Upload the Storybook from GitHub Actions
@@ -32,7 +34,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
   vrt:
@@ -60,8 +61,7 @@ jobs:
 | `viewports`            | `1280`             | Comma-separated widths in px. Every story is captured once per width                     |
 | `exit-zero-on-changes` | `true`             | Do not fail the job when changes wait for a review. The commit status still reports them |
 
-`id-token: write` lets the action prove that the upload came from this repository's GitHub Actions run.
-Only such trusted builds are accepted automatically on the default branch; see
+Builds of the push to the default branch are accepted automatically and become the baseline; see
 [how the baseline is chosen](reviewing.md#how-the-baseline-is-chosen).
 
 ## Upload from anywhere else

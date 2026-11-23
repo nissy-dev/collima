@@ -55,6 +55,7 @@ export async function makeTestEnv(
             await t.onWorkflowCreate?.(id);
           },
           async get(id: string) {
+            if (!t.startedWorkflows.includes(id)) throw new Error(`No workflow instance ${id}`);
             return { terminate: async () => void t.terminatedWorkflows.push(id) };
           },
         },
@@ -173,7 +174,6 @@ export interface BuildMeta {
   pr?: number;
   baseBranch?: string;
   viewports?: number[];
-  trustedCi?: boolean;
 }
 
 export async function upload(
@@ -184,13 +184,12 @@ export async function upload(
   beforeFinalize?: (buildId: string) => Promise<void>,
 ) {
   const described = await describeFiles(files);
-  const { trustedCi = true, ...requestMeta } = meta;
   const createRes = await call(t, "/api/ci/builds", {
     method: "POST",
     token,
     body: {
       commit: "0123456789abcdef0123456789abcdef01234567",
-      ...requestMeta,
+      ...meta,
       files: described.map(({ path, hash, size }) => ({ path, hash, size })),
     },
   });
@@ -204,9 +203,6 @@ export async function upload(
       raw: file.bytes,
     });
     if (!res.ok) throw new Error(`Could not upload ${file.path}: ${await res.text()}`);
-  }
-  if (trustedCi) {
-    await t.env.DB.prepare("UPDATE builds SET trusted_ci = 1 WHERE id = ?").bind(build.id).run();
   }
   await beforeFinalize?.(build.id);
   const finalizeRes = await call(t, `/api/ci/builds/${build.id}/finalize`, { method: "POST", token });

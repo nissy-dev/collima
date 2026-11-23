@@ -352,6 +352,13 @@ export async function chooseBaseline(env: Env, buildId: string): Promise<string 
 
 const cancelledError = (build: BuildRow) => new NonRetryableError(build.error ?? "The build was cancelled");
 
+/** False once the build finished (a step that Workflows runs again); throws once it was stopped. */
+function stillComparing(build: BuildRow): boolean {
+  if (FINISHED.includes(build.status)) return false;
+  if (build.status !== "comparing") throw cancelledError(build);
+  return true;
+}
+
 async function cancelled(env: Env, buildId: string): Promise<NonRetryableError> {
   return cancelledError(await getBuild(env, buildId));
 }
@@ -464,7 +471,7 @@ export async function compareBatch(env: Env, buildId: string): Promise<number> {
   return left?.n ?? 0;
 }
 
-async function acceptChangesReviewedOnPullRequest(env: Env, buildId: string): Promise<void> {
+async function acceptDefaultBranchChanges(env: Env, buildId: string): Promise<void> {
   await env.DB.prepare(
     `UPDATE snapshots SET review = 'accepted', reviewed_by = 'auto (default branch)', reviewed_at = ?
      WHERE build_id = ? AND status IN ('changed', 'new') AND review IS NULL`,
@@ -477,8 +484,8 @@ export async function finishBuild(env: Env, buildId: string): Promise<void> {
   const build = await getBuild(env, buildId);
   if (FINISHED.includes(build.status)) return;
   const project = await getProject(env, build.project_id);
-  if (build.trusted_ci === 1 && build.pr_number === null && build.branch === project.default_branch) {
-    await acceptChangesReviewedOnPullRequest(env, buildId);
+  if (build.pr_number === null && build.branch === project.default_branch) {
+    await acceptDefaultBranchChanges(env, buildId);
   }
   if (!(await settleBuild(env, buildId, ["comparing"]))) throw await cancelled(env, buildId);
 }
@@ -486,7 +493,7 @@ export async function finishBuild(env: Env, buildId: string): Promise<void> {
 /** Adds a row for each story the baseline has and this build does not. Their baseline images are copied by copyRemovedBatch. */
 export async function markRemoved(env: Env, buildId: string): Promise<void> {
   const build = await getBuild(env, buildId);
-  if (FINISHED.includes(build.status) || !build.baseline_build_id) return;
+  if (!stillComparing(build) || !build.baseline_build_id) return;
   await env.DB.prepare(
     `INSERT OR IGNORE INTO snapshots (build_id, story_id, title, name, viewport, status, baseline_hash, copy_from)
      SELECT ?, b.story_id, b.title, b.name, b.viewport, 'removed', b.image_hash, b.id
@@ -503,6 +510,7 @@ export async function markRemoved(env: Env, buildId: string): Promise<void> {
 
 /** Copies the baseline images of removed stories, a bounded batch per call. Returns how many it copied. */
 export async function copyRemovedBatch(env: Env, buildId: string): Promise<number> {
+  if (!stillComparing(await getBuild(env, buildId))) return 0;
   const { results } = await env.DB.prepare(
     `SELECT id, copy_from FROM snapshots
      WHERE build_id = ? AND status = 'removed' AND copy_from IS NOT NULL
@@ -557,12 +565,7 @@ const FINISHED: BuildStatus[] = ["passed", ...REVIEWABLE];
  * Counts the snapshots and writes the status they give in one statement, only while the status is in
  * `from`, so that a verdict written meanwhile cannot be overwritten. See spec/build-lifecycle.ts.
  */
-export async function settleBuild(
-  env: Env,
-  buildId: string,
-  from: BuildStatus[],
-  humanReview = false,
-): Promise<BuildRow | null> {
+export async function settleBuild(env: Env, buildId: string, from: BuildStatus[]): Promise<BuildRow | null> {
   const build = await env.DB.prepare(
     `UPDATE builds SET status = settled.status, error = settled.error,
                        finished_at = COALESCE(finished_at, ?1)
@@ -597,14 +600,7 @@ export async function settleBuild(
     .first<BuildRow>();
   if (!build) return null;
   const counts = await countSnapshots(env, buildId);
-  await reportToGitHub(
-    env,
-    await getProject(env, build.project_id),
-    build,
-    counts,
-    buildUrl(build),
-    humanReview,
-  );
+  await reportToGitHub(env, await getProject(env, build.project_id), build, counts, buildUrl(build));
   return build;
 }
 
@@ -637,7 +633,7 @@ export async function reviewSnapshots(
       snapshotIds ? JSON.stringify(snapshotIds) : notNullSentinel,
     )
     .run();
-  return (await settleBuild(env, buildId, REVIEWABLE, true)) ?? getBuild(env, buildId);
+  return (await settleBuild(env, buildId, REVIEWABLE)) ?? getBuild(env, buildId);
 }
 
 /** Fails only a build in progress: a finished build stays as it is, a failed one keeps its reason. */

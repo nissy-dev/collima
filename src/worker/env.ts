@@ -84,7 +84,6 @@ export interface BuildRow {
   status: BuildStatus;
   viewports: string;
   origin: string | null;
-  trusted_ci: number;
   content_hash: string | null;
   reused_from: string | null;
   browser_ms: number;

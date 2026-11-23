@@ -88,11 +88,7 @@ export const FEATURES: Feature[] = [
     access: "public",
   },
 
-  ci(
-    "Declare the files of a Storybook build and verify optional trusted CI provenance",
-    "POST /api/ci/builds",
-    "create",
-  ),
+  ci("Declare the files of a Storybook build", "POST /api/ci/builds", "create"),
   ci("Upload one file of the build", "PUT /api/ci/builds/:id/files/:hash"),
   ci("Start capturing the build", "POST /api/ci/builds/:id/finalize", "finalize"),
   ci("Wait for the result of the build", "GET /api/ci/builds/:id"),

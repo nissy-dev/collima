@@ -17,6 +17,7 @@ type Ctx = Context<AppEnv>;
 
 export const SESSION_COOKIE = "vrt_session";
 const STATE_COOKIE = "vrt_oauth_state";
+const NEXT_COOKIE = "vrt_oauth_next";
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 14;
 
 const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
@@ -122,16 +123,23 @@ function publicOrigin(c: Ctx): string {
   return (c.env.PUBLIC_URL || new URL(c.req.url).origin).replace(/\/$/, "");
 }
 
+/** Only a path on this site, so that the redirect after sign-in cannot send anyone elsewhere. */
+export function localPath(value: string | undefined): string {
+  return value && /^\/(?![/\\])/.test(value) && !/[\s\\]/.test(value) ? value : "/";
+}
+
 export function githubLoginRedirect(c: Ctx): Response {
   if (!authModes(c.env, c.req.url).github) return c.text("GitHub sign-in is not configured", 404);
   const state = randomHex(16);
-  setCookie(c, STATE_COOKIE, state, {
+  const cookie = {
     httpOnly: true,
     secure: new URL(c.req.url).protocol === "https:",
     sameSite: "Lax",
     path: "/auth",
     maxAge: 600,
-  });
+  } as const;
+  setCookie(c, STATE_COOKIE, state, cookie);
+  setCookie(c, NEXT_COOKIE, localPath(c.req.query("next")), cookie);
   const url = new URL("https://github.com/login/oauth/authorize");
   url.searchParams.set("client_id", c.env.GITHUB_CLIENT_ID ?? "");
   url.searchParams.set("redirect_uri", `${publicOrigin(c)}/auth/github/callback`);
@@ -152,7 +160,9 @@ export async function githubCallback(c: Ctx): Promise<Response> {
   const state = c.req.query("state");
   const code = c.req.query("code");
   const expected = getCookie(c, STATE_COOKIE);
+  const next = localPath(getCookie(c, NEXT_COOKIE));
   deleteCookie(c, STATE_COOKIE, { path: "/auth" });
+  deleteCookie(c, NEXT_COOKIE, { path: "/auth" });
   if (!state || !code || !expected || state !== expected) {
     return c.redirect("/login?error=state");
   }
@@ -191,5 +201,5 @@ export async function githubCallback(c: Ctx): Promise<Response> {
   if (!allowed) return c.redirect("/login?error=forbidden");
 
   await startSession(c, { sub: `github:${login}`, name: user.login, provider: "github" });
-  return c.redirect("/");
+  return c.redirect(next);
 }

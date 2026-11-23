@@ -49,7 +49,6 @@ function summarizeBuild(b: BuildRow) {
     message: b.commit_message,
     pullRequest: b.pr_number,
     status: b.status,
-    trustedCi: b.trusted_ci === 1,
     error: b.error,
     createdAt: new Date(b.created_at).toISOString(),
     url: buildUrl(b),

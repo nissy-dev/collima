@@ -1,6 +1,6 @@
 # 0013. Bind automatic decisions to GitHub Actions provenance
 
-- Status: Accepted
+- Status: Superseded by 0015
 - Date: 2026-11-21
 
 ## Context
@@ -26,7 +26,7 @@ The composite action requires `id-token: write` when GitHub status reporting or 
 
 ## Enforced by
 
-- `test/provenance.test.ts` — OIDC verification and exact audience binding
+- test/provenance.test.ts, removed by ADR 0015 — OIDC verification and exact audience binding
 - `test/pipeline.test.ts` — provenance gates default-branch automatic acceptance
 - `test/github.test.ts` — provenance gates unreviewed GitHub reporting
 - `test/api.test.ts` — invalid provenance fails before persisted upload state

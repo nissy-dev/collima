@@ -64,9 +64,8 @@ accepted.
 - The baseline of a build is the newest earlier build that passed or was accepted, on the **same
   branch** or on the **base branch** (the target of the pull request; the project's default branch if
   there is none).
-- **Builds on the default branch from trusted GitHub Actions runs are accepted automatically.** GitHub
-  OIDC proves that the configured repository produced the declared upload. Local or untrusted CI
-  uploads require a signed-in review.
+- **Builds on the default branch are accepted automatically**, like the merged code they come from.
+  A pull request build is never accepted automatically, even when its branch is the default branch.
 - Once you accept the changes of a pull request, its next build is compared with the accepted
   snapshots.
 

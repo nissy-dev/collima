@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -16,6 +16,7 @@ let token;
 let cookie;
 let dir;
 let oidcAudiences;
+let lostCreateResponses = 0;
 
 const OIDC_REQUEST_TOKEN = "request-token";
 
@@ -33,6 +34,11 @@ beforeAll(async () => {
       res.end(JSON.stringify({ value: "not-a-jwt" }));
       return;
     }
+    if (req.url.startsWith("/sign-in/")) {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end("<!doctype html><title>Sign in</title>");
+      return;
+    }
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = Buffer.concat(chunks);
@@ -41,6 +47,12 @@ beforeAll(async () => {
       headers: Object.fromEntries(Object.entries(req.headers).filter(([, v]) => typeof v === "string")),
       raw: body.length > 0 ? body : undefined,
     });
+    if (req.method === "POST" && req.url === "/api/ci/builds" && lostCreateResponses > 0) {
+      lostCreateResponses--;
+      res.writeHead(502);
+      res.end("Bad gateway");
+      return;
+    }
     res.writeHead(response.status, Object.fromEntries(response.headers));
     res.end(Buffer.from(await response.arrayBuffer()));
   });
@@ -59,6 +71,7 @@ beforeEach(async () => {
   await t.reset();
   fake.reset();
   oidcAudiences = [];
+  lostCreateResponses = 0;
   cookie = await login(t);
   token = await createProject(t, cookie);
 });
@@ -130,9 +143,10 @@ describe("vrt upload", () => {
     expect(t.startedWorkflows).toHaveLength(1);
   });
 
-  it("requests GitHub OIDC provenance bound to the outgoing upload", async () => {
-    const sb = await writeStorybook("oidc", storybook({ "a--a": {} }));
-    const args = [
+  it("creates one build when the response to creating it is lost and the request is sent again", async () => {
+    const sb = await writeStorybook("lost", storybook({ "a--a": {} }));
+    lostCreateResponses = 1;
+    const result = await vrt([
       "upload",
       sb,
       "--url",
@@ -144,22 +158,69 @@ describe("vrt upload", () => {
       "--commit",
       "abc1234",
       "--no-wait",
-    ];
-    const env = {
-      ACTIONS_ID_TOKEN_REQUEST_URL: `${url}/oidc?api-version=2.0`,
-      ACTIONS_ID_TOKEN_REQUEST_TOKEN: OIDC_REQUEST_TOKEN,
-    };
-    const first = await vrt(args, env);
-    const second = await vrt([...args.slice(0, -1), ...args.slice(-1)], {
-      ...env,
-    });
+    ]);
 
-    expect(first.code).toBe(2);
-    expect(first.stderr).toContain("Invalid CI provenance");
-    expect(second.code).toBe(2);
-    expect(oidcAudiences).toHaveLength(2);
-    expect(oidcAudiences[0]).toMatch(/^collima:http:\/\/127\.0\.0\.1:\d+:[0-9a-f]{64}$/);
-    expect(oidcAudiences[1]).toBe(oidcAudiences[0]);
+    expect(result).toMatchObject({ code: 0, stderr: "" });
+    expect((await builds()).map((b) => [b.number, b.status])).toEqual([[1, "capturing"]]);
+  });
+
+  it("explains a sign-in page instead of crashing on it", async () => {
+    const sb = await writeStorybook("html", storybook({ "a--a": {} }));
+    const result = await vrt([
+      "upload",
+      sb,
+      "--url",
+      `${url}/sign-in`,
+      "--token",
+      token,
+      "--branch",
+      "main",
+      "--commit",
+      "abc1234",
+    ]);
+
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("CF_ACCESS_CLIENT_ID");
+    expect(result.stderr).not.toContain("TypeError");
+    expect(result.stderr).not.toContain("Cannot read properties");
+  });
+
+  it("follows symbolic links to files", async () => {
+    const sb = await writeStorybook("linked", storybook({ "a--a": {} }));
+    const target = join(dir, "linked-index.json");
+    await writeFile(target, await readFile(join(sb, "index.json")));
+    await rm(join(sb, "index.json"));
+    await symlink(target, join(sb, "index.json"));
+    const result = await vrt([
+      "upload",
+      sb,
+      "--url",
+      url,
+      "--token",
+      token,
+      "--branch",
+      "main",
+      "--commit",
+      "abc1234",
+      "--no-wait",
+    ]);
+
+    expect(result).toMatchObject({ code: 0, stderr: "" });
+    expect(result.stdout).toContain("Found 2 files");
+  });
+
+  it("uploads with the token alone, without asking GitHub for an OIDC token even when it may", async () => {
+    const sb = await writeStorybook("oidc", storybook({ "a--a": {} }));
+    const result = await vrt(
+      ["upload", sb, "--url", url, "--token", token, "--branch", "main", "--commit", "abc1234", "--no-wait"],
+      {
+        ACTIONS_ID_TOKEN_REQUEST_URL: `${url}/oidc?api-version=2.0`,
+        ACTIONS_ID_TOKEN_REQUEST_TOKEN: OIDC_REQUEST_TOKEN,
+      },
+    );
+
+    expect(result).toMatchObject({ code: 0, stderr: "" });
+    expect(oidcAudiences).toEqual([]);
   });
 
   it("uploads only the files that changed since the last build", async () => {
