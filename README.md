@@ -16,7 +16,7 @@ on the pull request.
 - **Yours to run.** Deploy with one button. Screenshots, Storybooks and reviews stay in your own R2
   and D1, with no third-party service in between.
 
-https://github.com/user-attachments/assets/c4ee111a-e0d4-4a2a-bf8c-5480d4986cc8
+https://github.com/user-attachments/assets/c2e00a24-442a-4dc9-a4df-765924a77bcb
 
 **Public demo:** https://collima-demo.nissy-dev.workers.dev/
 
