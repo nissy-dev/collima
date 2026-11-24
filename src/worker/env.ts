@@ -18,6 +18,7 @@ export interface Env {
   MAX_BUILD_MB?: string;
   RETENTION_DAYS?: string;
   BRANCH_IDLE_DAYS?: string;
+  BRANCH_KEEP_DAYS?: string;
 
   GITHUB_TOKEN?: string;
   GITHUB_CLIENT_ID?: string;

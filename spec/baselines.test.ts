@@ -3,7 +3,7 @@ import { baselines, LINEAGES, type Options } from "./baselines";
 import { explore } from "./checker";
 
 const { pushes, forkMain, feature, forkFeature, stacked, queue } = LINEAGES;
-const TIME = { days: 3, idleDays: 2, retentionDays: 3 };
+const TIME = { days: 3, idleDays: 2, keepDays: 1, retentionDays: 3 };
 const maxStates = 1_000_000;
 const LOST = "retention never changes what a waiting build or a new build of a live lineage compares with";
 
@@ -34,10 +34,11 @@ describe("baselines and retention", () => {
       [
         "CI: create build 0 for pull request 6 from feature",
         "CI: create build 1 for pull request 6 from feature",
-        "CI: create build 2 for pull request 6 from feature",
         "CI: finalize build 0",
         "CI: choose the baseline of build 0",
         "CI: finish as good build 0",
+        "Clock: a day passes",
+        "CI: create build 2 for pull request 6 from feature",
         "CI: finalize build 2",
         "CI: choose the baseline of build 2",
         "CI: finish as good build 2",

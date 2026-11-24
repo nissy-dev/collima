@@ -65,8 +65,10 @@ builds this service has stored.
 - **Default branch** (`projects.default_branch`): a build is deleted when it is older than
   `RETENTION_DAYS` (30). The newest passed or accepted build on the default branch is kept, as today.
 - **Any other branch**:
-  - Keep the builds of the **two most recent commits** on the branch. "Most recent" is by the
-    latest build created for each commit SHA. Older commits on the branch are deleted.
+  - Keep every build created in the last `BRANCH_KEEP_DAYS` (7), so links that GitHub shows on the
+    earlier commits of a pull request under review keep working and its pushes can be compared.
+  - Past that, keep the builds of the **two most recent commits** on the branch. "Most recent" is by
+    the latest build created for each commit SHA. Older commits on the branch are deleted.
   - Keep the newest passed or accepted build of the branch, because it is a baseline for the
     branch's next build.
   - When no build of the branch has been created for `BRANCH_IDLE_DAYS`, the whole branch is
@@ -116,9 +118,10 @@ free; Class A writes $4.50 per million with 1 million free; Class B reads $0.36 
 10 million free; deletes free; no egress fee). Stored bytes are the snapshots of builds still
 inside their window, because each build holds its own images.
 
-- A live branch holds at most two commits' builds plus its newest good build. A branch that has
-  been idle for `BRANCH_IDLE_DAYS` (7 by default) holds nothing. Raising it keeps idle branches
-  longer and stores more.
+- A live branch holds its builds of the last `BRANCH_KEEP_DAYS` (7 by default), and of older ones at
+  most two commits' builds plus its newest good build. Lowering it stores less on branches pushed many
+  times a week. A branch that has been idle for `BRANCH_IDLE_DAYS` (7 by default) holds nothing.
+  Raising it keeps idle branches longer and stores more.
 - Default branch: 30 days, as before.
 - Upper bounds, with every build kept for the full 30 days: at 85,000 snapshots a month and 200 KB
   each, about 17 GB, about $0.11 a month after the free tier. At 500,000 snapshots of 1 MB each,
@@ -129,14 +132,14 @@ Writes stay one per captured snapshot, plus one per changed or removed snapshot 
 copy. At 85,000 snapshots a month that is inside the free Class A allowance. Deletes are free.
 
 The limits that bound this are `MAX_SNAPSHOTS_PER_BUILD`, the daily browser budget, and
-`RETENTION_DAYS`, `BRANCH_IDLE_DAYS` and the two-commit rule in `src/worker/limits.ts` and
+`RETENTION_DAYS`, `BRANCH_IDLE_DAYS`, `BRANCH_KEEP_DAYS` and the two-commit rule in `src/worker/limits.ts` and
 `src/worker/retention.ts`. The README's cost section needs the same update in the same change.
 
 ## Verification
 
 - `test/features.test.ts` — the new image route is listed in `spec/features.ts` and no other route is missing
-- `test/units.test.ts` — the key layout, including that `kind` is one of three values, and that `BRANCH_IDLE_DAYS` defaults to 7 and follows an override
-- `test/retention.test.ts` — the default branch keeps 30 days and its newest good build; another branch keeps its two newest commits and its newest good build; an idle branch is deleted; raising `BRANCH_IDLE_DAYS` keeps that branch; a build an in-progress build reads is kept, and so is the build it would compare with
+- `test/units.test.ts` — the key layout, including that `kind` is one of three values, and that `BRANCH_IDLE_DAYS` and `BRANCH_KEEP_DAYS` default to 7 and follow an override
+- `test/retention.test.ts` — the default branch keeps 30 days and its newest good build; another branch keeps its builds of the last `BRANCH_KEEP_DAYS`, then its two newest commits and its newest good build; an idle branch is deleted; raising `BRANCH_IDLE_DAYS` keeps that branch; a build an in-progress build reads is kept, and so is the build it would compare with
 - `spec/baselines.test.ts` — over every order of builds, reviews, days and retention runs on pushes, pull requests from a fork's main, forks sharing a branch name, stacked pull requests and the merge queue, retention never changes what a waiting build, or a new build of a live branch, compares with
 - `test/baselines-replay.test.ts` — the baseline choice and retention in the Worker match that model
 - `test/pipeline.test.ts` — two builds with the same image get two objects, and a reused build copies the bytes

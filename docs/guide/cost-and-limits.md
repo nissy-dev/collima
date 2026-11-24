@@ -34,6 +34,7 @@ These limits are on by default so that a mistake cannot turn into a bill (`vars`
 | `MAX_BUILD_MB`            | `300`   | Total size of one uploaded Storybook                                                                                                                                                   |
 | `RETENTION_DAYS`          | `30`    | Builds on the default branch are deleted after this many days, with the images and files only they used. The newest good build is kept                                                 |
 | `BRANCH_IDLE_DAYS`        | `7`     | Builds on other branches are deleted once the branch has had no build for this many days. Each other branch keeps its two newest commits and its newest good build, whatever their age |
+| `BRANCH_KEEP_DAYS`        | `7`     | Builds on other branches this recent are kept even when the branch has two newer commits, so the links on a pull request's earlier commits keep working                                |
 
 The default budget (120 minutes a day) is about 7,200 snapshots a day at one second each. Raise
 `BROWSER_MINUTES_PER_DAY` if you run builds with thousands of snapshots several times a day. Today's

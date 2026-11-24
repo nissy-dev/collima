@@ -70,6 +70,7 @@ export interface Options {
   builds: number;
   days: number;
   idleDays: number;
+  keepDays: number;
   retentionDays: number;
   granularity?: "statement" | "operation";
   guards?: boolean;
@@ -163,7 +164,7 @@ export function expired(w: World, builds: Build[], today: number): number[] {
     const push = isPush(lineageOf(w, b));
     const old = push && b.day <= today - w.retentionDays && !newestGood;
     const idle = !push && lastDayOf(builds, b.lineage) <= today - w.idleDays;
-    const behind = !push && newerInLineage(builds, i) >= 2 && !newestGood;
+    const behind = !push && b.day <= today - w.keepDays && newerInLineage(builds, i) >= 2 && !newestGood;
     const abandoned = b.status === "uploading" && b.day <= today - 1;
     return old || idle || behind || abandoned ? [i] : [];
   });

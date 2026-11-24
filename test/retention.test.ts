@@ -208,13 +208,13 @@ describe("cleanup", () => {
     const HOUR = 60 * 60 * 1000;
     await seed(
       [
-        { id: "q0", number: 40, commit: "q-0", status: "accepted", createdAt: NOW - 5 * HOUR },
+        { id: "q0", number: 40, commit: "q-0", status: "accepted", createdAt: ago(3) },
         { id: "q1", number: 41, commit: "q-1", status: "uploading", createdAt: NOW - 4 * HOUR },
         { id: "q2", number: 42, commit: "q-2", status: "passed", createdAt: NOW - 3 * HOUR },
       ].map((b) => ({ ...b, branch: "queue", pr: 9 })),
       { withProject: false },
     );
-    await cleanup(t.env, NOW);
+    await cleanup({ ...t.env, BRANCH_KEEP_DAYS: "2" } as typeof t.env, NOW);
     expect(await buildIds()).toEqual(expect.arrayContaining(["q0", "q1", "q2"]));
   });
 
@@ -241,6 +241,23 @@ describe("cleanup", () => {
     expect(await buildIds()).not.toContain("late");
     expect(await buildIds()).toContain("finished");
     expect(await objectsOf("finished")).toHaveLength(2);
+  });
+
+  it("keeps every build of a live branch for BRANCH_KEEP_DAYS, then its two newest commits", async () => {
+    await seed(
+      [
+        { id: "r0", number: 60, commit: "r-0", status: "pending", createdAt: ago(3) },
+        { id: "r1", number: 61, commit: "r-1", status: "pending", createdAt: ago(2) },
+        { id: "r2", number: 62, commit: "r-2", status: "pending", createdAt: ago(1) },
+      ].map((b) => ({ ...b, branch: "recent", pr: 11 })),
+      { withProject: false },
+    );
+    await cleanup(t.env, NOW);
+    expect(await buildIds()).toEqual(expect.arrayContaining(["r0", "r1", "r2"]));
+
+    await cleanup({ ...t.env, BRANCH_KEEP_DAYS: "2" } as typeof t.env, NOW);
+    expect(await buildIds()).not.toContain("r0");
+    expect(await buildIds()).toEqual(expect.arrayContaining(["r1", "r2"]));
   });
 
   it("follows BRANCH_IDLE_DAYS", async () => {

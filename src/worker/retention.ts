@@ -11,11 +11,11 @@ const R2_MAX_KEYS_PER_DELETE = 1000;
 /**
  * Builds the run deletes, by the rules in docs/design/0001-per-build-images.md. The default branch keeps
  * its newest good build. On other branches, each pull request and the pushes count apart, since forks share
- * branch names and a long-lived branch opens many pull requests: each keeps its two newest commits and its
- * newest good build, and goes once it has had no build for BRANCH_IDLE_DAYS. A pull request from a branch
- * named like the default branch (a fork's main) follows these rules, not the default branch's.
- * A build that a build in progress reads or would compare with is never picked. spec/baselines.ts models
- * the rules.
+ * branch names and a long-lived branch opens many pull requests: each keeps its builds of the last
+ * BRANCH_KEEP_DAYS, its two newest commits and its newest good build, and goes once it has had no build for
+ * BRANCH_IDLE_DAYS. A pull request from a branch named like the default branch (a fork's main) follows these
+ * rules, not the default branch's. A build that a build in progress reads or would compare with is never
+ * picked. spec/baselines.ts models the rules.
  */
 const EXPIRED = `
 WITH commit_rank AS (
@@ -58,7 +58,7 @@ WHERE b.id NOT IN (SELECT id FROM in_use)
   AND (
     (b.branch = p.default_branch AND b.pr_number IS NULL AND b.created_at < ?1 AND g.number IS NULL)
     OR (NOT (b.branch = p.default_branch AND b.pr_number IS NULL)
-      AND (ca.last_at < ?2 OR (c.rnk > 2 AND g.number IS NULL)))
+      AND (ca.last_at < ?2 OR (c.rnk > 2 AND g.number IS NULL AND b.created_at < ?5)))
     OR (b.status = 'uploading' AND b.created_at < ?3)
   )`;
 
@@ -80,14 +80,15 @@ async function listKeys(env: Env, prefix: string): Promise<string[]> {
 }
 
 export async function cleanup(env: Env, nowMs = Date.now()) {
-  const { retentionDays, branchIdleDays } = limits(env);
+  const { retentionDays, branchIdleDays, branchKeepDays } = limits(env);
   const rules = [
     nowMs - retentionDays * DAY_MS,
     nowMs - branchIdleDays * DAY_MS,
     nowMs - DAY_MS,
     freshSince(nowMs, branchIdleDays),
+    nowMs - branchKeepDays * DAY_MS,
   ];
-  const { results: picked } = await env.DB.prepare(`${EXPIRED} ORDER BY b.created_at LIMIT ?5`)
+  const { results: picked } = await env.DB.prepare(`${EXPIRED} ORDER BY b.created_at LIMIT ?6`)
     .bind(...rules, MAX_BUILDS_PER_RUN)
     .all<{ id: string }>();
 
@@ -97,7 +98,7 @@ export async function cleanup(env: Env, nowMs = Date.now()) {
     // The rules are checked again: a build may have started using this one since it was picked.
     // snapshots.build_id references this row ON DELETE CASCADE.
     const deleted = await env.DB.prepare(
-      `DELETE FROM builds WHERE id = ?5 AND id IN (${EXPIRED}) RETURNING id`,
+      `DELETE FROM builds WHERE id = ?6 AND id IN (${EXPIRED}) RETURNING id`,
     )
       .bind(...rules, build.id)
       .first();

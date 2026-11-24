@@ -77,6 +77,7 @@ describe("limits", () => {
       maxBuildBytes: 300 * 1024 * 1024,
       retentionDays: 30,
       branchIdleDays: 7,
+      branchKeepDays: 7,
     });
   });
 
@@ -87,6 +88,7 @@ describe("limits", () => {
       MAX_BUILD_MB: "50",
       RETENTION_DAYS: "7",
       BRANCH_IDLE_DAYS: "14",
+      BRANCH_KEEP_DAYS: "3",
     } as Env;
     expect(limits(env)).toMatchObject({
       browsers: 4,
@@ -94,6 +96,7 @@ describe("limits", () => {
       maxBuildBytes: 50 * 1024 * 1024,
       retentionDays: 7,
       branchIdleDays: 14,
+      branchKeepDays: 3,
     });
   });
 

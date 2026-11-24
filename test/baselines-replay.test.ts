@@ -13,6 +13,7 @@ const OPTIONS: Options = {
   builds: 2,
   days: 2,
   idleDays: 2,
+  keepDays: 1,
   retentionDays: 3,
 };
 const model = baselines(OPTIONS);
@@ -35,6 +36,7 @@ function configured(): Env {
   return {
     ...t.env,
     BRANCH_IDLE_DAYS: String(OPTIONS.idleDays),
+    BRANCH_KEEP_DAYS: String(OPTIONS.keepDays),
     RETENTION_DAYS: String(OPTIONS.retentionDays),
   };
 }

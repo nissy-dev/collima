@@ -20,6 +20,8 @@ export function limits(env: Env) {
     retentionDays: int(env.RETENTION_DAYS, 30, 1, 3650),
     /** A branch with no build for this long is deleted, whatever its commits. */
     branchIdleDays: int(env.BRANCH_IDLE_DAYS, 7, 1, 3650),
+    /** A build on another branch this recent is kept, however many newer commits the branch has. */
+    branchKeepDays: int(env.BRANCH_KEEP_DAYS, 7, 1, 3650),
   };
 }
 

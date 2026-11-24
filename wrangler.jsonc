@@ -54,6 +54,7 @@
     "MAX_BUILD_MB": "300",
     "RETENTION_DAYS": "30",
     "BRANCH_IDLE_DAYS": "7",
+    "BRANCH_KEEP_DAYS": "7",
     // People sign in with GitHub or through Cloudflare Access; set up at least one of the two.
     // Who may sign in with GitHub (comma separated). Nobody can until one of these is set.
     "GITHUB_ALLOWED_USERS": "",

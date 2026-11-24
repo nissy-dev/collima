@@ -29,10 +29,10 @@ under `builds/<buildId>/` together with the build's rows, so it needs no referen
 hashes stay in the `snapshots` table, because they decide whether a snapshot changed.
 
 Retention keeps builds by their branch, using only the builds stored in D1. The default branch
-keeps `RETENTION_DAYS`. Any other branch keeps the builds of its two most recent commits and its
-newest good build, and is deleted entirely once it has had no build for `BRANCH_IDLE_DAYS`,
-which defaults to 7 and is a deployment var with the same bounds as `RETENTION_DAYS`. A build
-that a build in progress still reads is kept until that build finishes.
+keeps `RETENTION_DAYS`. Any other branch keeps its builds of the last `BRANCH_KEEP_DAYS`, the builds
+of its two most recent commits and its newest good build, and is deleted entirely once it has had no
+build for `BRANCH_IDLE_DAYS`. Both default to 7 and are deployment vars with the same bounds as
+`RETENTION_DAYS`. A build that a build in progress still reads is kept until that build finishes.
 
 The one remaining cross-build read is the baseline image that a comparison reads from the baseline
 build. Baseline selection skips builds that retention will delete within one day, so a comparison,
@@ -58,7 +58,7 @@ which finishes well within that day, never reads an object retention has removed
 - Retention becomes simpler: delete a prefix, then the rows. The orphan query goes away.
 - Storage grows with the snapshots of builds still inside their window. Branch builds leave after
   their branch is idle for `BRANCH_IDLE_DAYS`, and older commits on a live branch leave when two
-  newer commits exist. The estimate and its upper bounds are in
+  newer commits exist and `BRANCH_KEEP_DAYS` has passed. The estimate and its upper bounds are in
   `docs/design/0001-per-build-images.md`.
 - A branch that stays idle for `BRANCH_IDLE_DAYS` loses its accepted baseline. When it is pushed
   again, its first build is compared with the default branch instead of its own accepted snapshots.
