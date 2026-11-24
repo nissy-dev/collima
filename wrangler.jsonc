@@ -47,7 +47,7 @@
     // Pages cost nothing extra; browsers do once more than 10 are open at the same time.
     "CAPTURE_BROWSERS": "2",
     "CAPTURE_PAGES": "4",
-    // Spending limits. See "Cost and limits" in the README before raising any of them.
+    // Spending limits. See docs/guide/cost-and-limits.md before raising any of them.
     "MAX_CONCURRENT_BROWSERS": "10",
     "BROWSER_MINUTES_PER_DAY": "120",
     "MAX_SNAPSHOTS_PER_BUILD": "5000",

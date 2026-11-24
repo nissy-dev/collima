@@ -1,7 +1,7 @@
 # Decisions
 
-How to set up and use collima is in the [user guide](guide/README.md). This page indexes the decisions
-behind it.
+How to set up and use collima is in the [user guide](guide/README.md), and how to develop it in
+[Develop collima](development.md). This page indexes the decisions behind it.
 
 Two kinds of records, both numbered and never renumbered:
 
