@@ -649,7 +649,7 @@ app.get("/api/demo/builds/:id", async (c) => {
     build: publicBuild(data.build),
     baseline: data.baseline,
     counts: await countSnapshots(c.env, data.build.id),
-    storybookUrl: `${await storybookPath(c.env, data.build.id)}index.html`,
+    storybookUrl: `/api/demo/builds/${data.build.id}/storybook`,
     snapshots: data.snapshots.map(publicSnapshot),
   });
 });
@@ -671,6 +671,17 @@ app.get("/api/demo/storybook", async (c) => {
   const buildId = await latestDemoBuildId(c.env, c.req.query("branch"));
   if (!buildId) return c.json({ error: "Demo build not found" }, 404);
   return c.redirect(`${await storybookPath(c.env, buildId)}index.html`);
+});
+
+app.get("/api/demo/builds/:id/storybook", async (c) => {
+  const demo = demoAvailability(c.env);
+  const build = demo.enabled
+    ? await c.env.DB.prepare("SELECT id FROM builds WHERE id = ? AND project_id = ?")
+        .bind(c.req.param("id"), demo.projectId)
+        .first<{ id: string }>()
+    : null;
+  if (!build) return c.json({ error: "Build not found" }, 404);
+  return c.redirect(`${await storybookPath(c.env, build.id)}index.html`);
 });
 
 api.get("/projects", async (c) => {
@@ -767,6 +778,15 @@ api.get("/projects/:id/storybook", async (c) => {
   return c.redirect(`${await storybookPath(c.env, build.id)}index.html`);
 });
 
+/** The UI links here rather than to the Storybook, whose link expires while a page stays open. */
+api.get("/builds/:id/storybook", async (c) => {
+  const build = await c.env.DB.prepare("SELECT id FROM builds WHERE id = ?")
+    .bind(c.req.param("id"))
+    .first<{ id: string }>();
+  if (!build) return c.json({ error: "Build not found" }, 404);
+  return c.redirect(`${await storybookPath(c.env, build.id)}index.html`);
+});
+
 api.get("/builds/:id", async (c) => {
   const build = await c.env.DB.prepare("SELECT * FROM builds WHERE id = ?")
     .bind(c.req.param("id"))
@@ -791,7 +811,7 @@ api.get("/builds/:id", async (c) => {
     build: publicBuild(build),
     baseline,
     counts: await countSnapshots(c.env, build.id),
-    storybookUrl: `${await storybookPath(c.env, build.id)}index.html`,
+    storybookUrl: `/api/builds/${build.id}/storybook`,
     snapshots: results.map(publicSnapshot),
   });
 });

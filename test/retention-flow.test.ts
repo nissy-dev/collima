@@ -13,6 +13,7 @@ import {
   runWorkflow,
   solid,
   storybook,
+  storybookLink,
   type TestEnv,
   upload,
 } from "./helpers";
@@ -41,7 +42,7 @@ beforeEach(async () => {
 });
 
 const iframeOf = async (buildId: string) =>
-  (await detail(t, cookie, buildId)).storybookUrl.replace("index.html", "iframe.html") as string;
+  (await storybookLink(t, cookie, buildId)).replace("index.html", "iframe.html");
 
 describe("retention and the Storybooks of the builds it keeps", () => {
   it("keeps serving the Storybook of the newest good default-branch build, however old it gets", async () => {

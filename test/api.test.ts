@@ -18,6 +18,7 @@ import {
   REVIEWER,
   solid,
   storybook,
+  storybookLink,
   type TestEnv,
   upload,
 } from "./helpers";
@@ -682,8 +683,7 @@ describe("hosted Storybook", () => {
     id = await build(t, token, storybook({ "a--a": {} }, { "assets/app.js": "console.log(1)" }), {
       branch: "main",
     });
-    const { storybookUrl } = await detail(t, cookie, id);
-    base = storybookUrl.replace(/index\.html$/, "");
+    base = (await storybookLink(t, cookie, id)).replace(/index\.html$/, "");
   });
 
   it("serves the uploaded files to whoever holds the link, sandboxed", async () => {
@@ -732,6 +732,15 @@ describe("hosted Storybook", () => {
         .first<{ capture_key: string | null }>();
       expect(row?.capture_key, status).toBeNull();
     }
+  });
+
+  it("links the build page to a fresh Storybook link, so a page left open keeps working", async () => {
+    const { storybookUrl } = await detail(t, cookie, id);
+    expect(storybookUrl).toBe(`/api/builds/${id}/storybook`);
+    const res = await call(t, storybookUrl, { cookie });
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe(`${base}index.html`);
+    expect((await call(t, "/api/builds/nope/storybook", { cookie })).status).toBe(404);
   });
 
   it("refuses a view link after it expires", async () => {
@@ -796,7 +805,7 @@ describe("errors and framing", () => {
     const token = await createProject(t, cookie);
     fake.renders.set("a--a", await solid(10, 10, [0, 0, 0]));
     const id = await build(t, token, storybook({ "a--a": {} }), { branch: "main" });
-    const { storybookUrl } = await detail(t, cookie, id);
+    const storybookUrl = await storybookLink(t, cookie, id);
     const res = await call(t, storybookUrl.replace(/index\.html$/, "iframe.html"));
     expect(res.status).toBe(200);
     expect(res.headers.get("x-frame-options")).toBeNull();
@@ -924,6 +933,10 @@ describe("public demo", () => {
     const storybookRes = await call(t, "/api/demo/storybook");
     expect(storybookRes.status).toBe(302);
     expect(storybookRes.headers.get("location")).toContain(`/_sb/${demoBuild}/`);
+    const buildStorybook = await call(t, demoDetail.storybookUrl);
+    expect(buildStorybook.status).toBe(302);
+    expect(buildStorybook.headers.get("location")).toContain(`/_sb/${demoBuild}/`);
+    expect((await call(t, `/api/demo/builds/${privateBuild}/storybook`)).status).toBe(404);
     expect((await call(t, "/api/demo", { method: "POST" })).status).toBe(401);
     expect((await call(t, `/api/builds/${demoBuild}/review`, { method: "POST" })).status).toBe(401);
   });

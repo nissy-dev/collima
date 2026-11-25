@@ -234,6 +234,15 @@ export async function detail(t: TestEnv, cookie: string, buildId: string): Promi
   return res.json();
 }
 
+/** The link to a build's Storybook that the UI's "Open Storybook" redirects to. */
+export async function storybookLink(t: TestEnv, cookie: string, buildId: string): Promise<string> {
+  const { storybookUrl } = await detail(t, cookie, buildId);
+  const res = await call(t, storybookUrl as string, { cookie });
+  const location = res.headers.get("location");
+  if (res.status !== 302 || !location) throw new Error(`No Storybook link: ${res.status}`);
+  return location;
+}
+
 export function solid(width: number, height: number, rgb: [number, number, number]): Promise<Uint8Array> {
   const data = new Uint8Array(width * height * 4);
   for (let i = 0; i < width * height; i++) data.set([...rgb, 255], i * 4);

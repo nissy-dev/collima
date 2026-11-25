@@ -64,6 +64,12 @@ export const FEATURES: Feature[] = [
     access: "public",
   },
   {
+    what: "Open the Storybook of a build of the public demo project",
+    who: "Anyone",
+    route: "GET /api/demo/builds/:id/storybook",
+    access: "public",
+  },
+  {
     what: "Start signing in with GitHub",
     who: "Anyone",
     route: "GET /auth/github",
@@ -112,6 +118,7 @@ export const FEATURES: Feature[] = [
   reviewer("Replace the upload token of a project", "POST /api/projects/:id/token"),
   reviewer("Search the builds of a project, one page at a time", "GET /api/projects/:id"),
   reviewer("Open the latest Storybook of a branch", "GET /api/projects/:id/storybook"),
+  reviewer("Open the Storybook of a build", "GET /api/builds/:id/storybook"),
   reviewer("See a build and its snapshots", "GET /api/builds/:id"),
   reviewer("Accept, reject or undo", "POST /api/builds/:id/review", "review"),
   reviewer("List the MCP tokens", "GET /api/tokens"),

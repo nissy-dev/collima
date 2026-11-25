@@ -50,6 +50,7 @@ each one turns away every caller not named for it.
 | Anyone          | See a build and its snapshots in the public demo project                                           | `GET /api/demo/builds/:id`                     | anyone                                 |
 | Anyone          | Look at a screenshot or diff from the public demo project                                          | `GET /api/demo/img/:buildId/:snapshotId/:kind` | anyone                                 |
 | Anyone          | Open the latest Storybook of the public demo project                                               | `GET /api/demo/storybook`                      | anyone                                 |
+| Anyone          | Open the Storybook of a build of the public demo project                                           | `GET /api/demo/builds/:id/storybook`           | anyone                                 |
 | Anyone          | Start signing in with GitHub                                                                       | `GET /auth/github`                             | anyone                                 |
 | Anyone          | Finish signing in with GitHub                                                                      | `GET /auth/github/callback`                    | anyone                                 |
 | Anyone          | Sign in as the local developer (localhost only)                                                    | `POST /api/auth/dev`                           | anyone                                 |
@@ -66,6 +67,7 @@ each one turns away every caller not named for it.
 | Reviewer        | Replace the upload token of a project                                                              | `POST /api/projects/:id/token`                 | signed-in user                         |
 | Reviewer        | Search the builds of a project, one page at a time                                                 | `GET /api/projects/:id`                        | signed-in user                         |
 | Reviewer        | Open the latest Storybook of a branch                                                              | `GET /api/projects/:id/storybook`              | signed-in user                         |
+| Reviewer        | Open the Storybook of a build                                                                      | `GET /api/builds/:id/storybook`                | signed-in user                         |
 | Reviewer        | See a build and its snapshots                                                                      | `GET /api/builds/:id`                          | signed-in user                         |
 | Reviewer        | Accept, reject or undo                                                                             | `POST /api/builds/:id/review`                  | signed-in user                         |
 | Reviewer        | List the MCP tokens                                                                                | `GET /api/tokens`                              | signed-in user                         |

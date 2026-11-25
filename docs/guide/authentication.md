@@ -35,8 +35,8 @@ else, including the Storybook links people open under `/_sb/`, stays behind Acce
 ## Links to hosted Storybooks
 
 A link to a hosted Storybook (**Open Storybook** in a build, or `storybookUrl` over MCP) works for
-whoever has it, without signing in, for 24 to 25 hours. After that, open the Storybook again from
-collima to get a new link. Behind Cloudflare Access the link also needs an Access sign-in. To make
+whoever has it, without signing in, for 24 to 25 hours. **Open Storybook** always makes a new link, so
+open it from collima again after that. Behind Cloudflare Access the link also needs an Access sign-in. To make
 every link stop working at once, replace the signing key as described above.
 
 ## Programs

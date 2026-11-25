@@ -23,7 +23,8 @@ two paths:
 - `/_sb/<build>/<expiry>-<signature>/`, for people. The signature is an HMAC of the build and the
   expiry under the deployment's signing key. The link expires 24 to 25 hours after it is made (the
   expiry is rounded up to the hour, so links made within an hour are equal and stay cached). The UI
-  and MCP make a new link each time they show one. Behind Access, this path stays behind Access.
+  links to `/api/builds/<build>/storybook`, which redirects to a new link, so a page left open
+  keeps working; MCP returns a new link with each answer. Behind Access, this path stays behind Access.
 - `/_capture/<build>/<signature>/`, for the capturing browser. The signature is an HMAC of the build
   and a random key stored on the build when it starts capturing. A trigger clears the key whenever
   the build leaves `capturing`, by any path, so the link works only during that capture and never
@@ -43,8 +44,8 @@ two paths:
 
 ## Consequences
 
-A link to a Storybook stops working after a day; opening the Storybook again from collima gives a
-new one. A capture link that leaks, for example through a story that sends its own URL away, is
+A link to a Storybook stops working after a day; **Open Storybook** in collima always gives a new
+one. A capture link that leaks, for example through a story that sends its own URL away, is
 useless once the capture ends. Serving a capture file reads the build's row from D1. Deployments
 behind Access must exclude `/_capture/*` from Access (see `docs/guide/authentication.md`).
 

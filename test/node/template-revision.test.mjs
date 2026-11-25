@@ -13,6 +13,10 @@ const gitEnv = {
   GIT_COMMITTER_NAME: "Test",
   GIT_COMMITTER_EMAIL: "test@example.com",
   GIT_TERMINAL_PROMPT: "0",
+  // A signing agent in the developer's global config would wait for a prompt nobody answers.
+  GIT_CONFIG_COUNT: "1",
+  GIT_CONFIG_KEY_0: "commit.gpgsign",
+  GIT_CONFIG_VALUE_0: "false",
 };
 
 const dirs = [];
