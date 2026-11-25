@@ -6,6 +6,8 @@ const NAVIGATION_TIMEOUT_MS = 30_000;
 const RENDER_TIMEOUT_MS = 15_000;
 const VIEWPORT_HEIGHT = 800;
 const WORKER_MAX_PNG_HEIGHT = 10_000;
+const SLOT_POLL_MS = 10_000;
+export const SLOT_WAIT_MS = 5 * 60_000;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -31,9 +33,9 @@ export async function acquireBrowser(
     const existing = await connectIfSessionAlive(env, sessionId);
     if (existing) return existing;
   }
+  await waitForBrowserSlot(env, maxConcurrent);
   for (let attempt = 0; ; attempt++) {
     try {
-      await waitForBrowserSlot(env, maxConcurrent);
       // Stays open across the next workflow step, then closes and stops billing.
       return await puppeteer.launch(env.BROWSER, {
         keep_alive: 60_000,
@@ -46,20 +48,34 @@ export async function acquireBrowser(
   }
 }
 
-async function waitForBrowserSlot(env: Env, maxConcurrent: number): Promise<void> {
-  let current: Awaited<ReturnType<typeof puppeteer.limits>> | null = null;
+async function openBrowsers(env: Env): Promise<Awaited<ReturnType<typeof puppeteer.limits>> | null> {
   try {
-    current = await puppeteer.limits(env.BROWSER);
+    const current = await puppeteer.limits(env.BROWSER);
+    return Array.isArray(current?.activeSessions) ? current : null;
   } catch {
-    return;
+    return null;
   }
-  if (!Array.isArray(current?.activeSessions)) return;
-  const open = current.activeSessions.length;
-  if (open >= maxConcurrent) {
-    throw new Error(`${open} browsers are already open (limit ${maxConcurrent}); waiting for one to finish`);
-  }
-  if (current.allowedBrowserAcquisitions < 1) {
-    await sleep(current.timeUntilNextAllowedBrowserAcquisition);
+}
+
+/**
+ * Waits while other builds hold every browser, for less than the capture step's timeout, so that the
+ * step's own retries keep waiting before the build fails.
+ */
+async function waitForBrowserSlot(env: Env, maxConcurrent: number): Promise<void> {
+  for (let waited = 0; ; waited += SLOT_POLL_MS) {
+    const current = await openBrowsers(env);
+    if (!current) return;
+    const open = current.activeSessions.length;
+    if (open < maxConcurrent) {
+      if (current.allowedBrowserAcquisitions < 1) await sleep(current.timeUntilNextAllowedBrowserAcquisition);
+      return;
+    }
+    if (waited >= SLOT_WAIT_MS) {
+      throw new Error(
+        `${open} browsers are already open (limit ${maxConcurrent}); waiting for one to finish`,
+      );
+    }
+    await sleep(SLOT_POLL_MS);
   }
 }
 
@@ -201,9 +217,11 @@ export async function captureStory(page: Page, opts: { url: string }): Promise<C
     const height = Math.min(Number(await page.evaluate(SETTLE)) || VIEWPORT_HEIGHT, WORKER_MAX_PNG_HEIGHT);
     return await stableScreenshot(page, { x: 0, y: 0, width, height });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const raw = err instanceof Error ? err.message : String(err);
+    // The URL holds the capture token, and this text is stored on the build.
+    const message = raw.replaceAll(opts.url, "the story");
     if (isStoryTimeout(message)) return { ok: false, error: message, retryable: true };
-    throw err;
+    throw message === raw ? err : new Error(message);
   }
 }
 

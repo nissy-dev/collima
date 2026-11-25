@@ -29,7 +29,7 @@ These limits are on by default so that a mistake cannot turn into a bill (`vars`
 | Variable                  | Default | What it does                                                                                                                                                                           |
 | ------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `BROWSER_MINUTES_PER_DAY` | `120`   | Browser time budget per day (UTC). Once it is used up, builds fail for the rest of the day and say why. With the default, browser overage cannot exceed about $4.50 a month            |
-| `MAX_CONCURRENT_BROWSERS` | `10`    | Browsers open at the same time across the account. A build waits for a free slot rather than open more than the 10 that are included                                                   |
+| `MAX_CONCURRENT_BROWSERS` | `10`    | Browsers open at the same time across the account. A build waits up to about 20 minutes for a free slot rather than open more than the 10 that are included                            |
 | `MAX_SNAPSHOTS_PER_BUILD` | `5000`  | Snapshots in one build (stories × viewports)                                                                                                                                           |
 | `MAX_BUILD_MB`            | `300`   | Total size of one uploaded Storybook                                                                                                                                                   |
 | `RETENTION_DAYS`          | `30`    | Builds on the default branch are deleted after this many days, with the images and files only they used. The newest good build is kept                                                 |
@@ -55,10 +55,10 @@ The service also avoids captures that are not needed:
 
 Captures run in parallel: browsers × pages per browser. Both are `vars` in `wrangler.jsonc`.
 
-| Variable           | Default | What it is                                                                                                                                                        |
-| ------------------ | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CAPTURE_BROWSERS` | `2`     | Browsers that capture one build at the same time. Workers Free allows 3 concurrent browsers. On Workers Paid, 8 to 16 gets through thousands of snapshots quickly |
-| `CAPTURE_PAGES`    | `4`     | Pages each browser keeps open at the same time                                                                                                                    |
+| Variable           | Default | What it is                                                                                                                                                                                                   |
+| ------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `CAPTURE_BROWSERS` | `2`     | Browsers that capture one build at the same time. Workers Free allows 3 concurrent browsers. On Workers Paid, 8 to 10 gets through thousands of snapshots quickly. Never more than `MAX_CONCURRENT_BROWSERS` |
+| `CAPTURE_PAGES`    | `4`     | Pages each browser keeps open at the same time                                                                                                                                                               |
 
 For reference: on a local machine (an Apple Silicon Mac running Chrome and the Worker side by side),
 900 light stories took about 55 seconds with the defaults. There are no measurements on Cloudflare yet.

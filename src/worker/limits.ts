@@ -8,12 +8,14 @@ function int(value: string | undefined, fallback: number, min: number, max: numb
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function limits(env: Env) {
+  const maxConcurrentBrowsers = int(env.MAX_CONCURRENT_BROWSERS, 10, 1, 200);
   return {
-    browsers: int(env.CAPTURE_BROWSERS, 2, 1, 64),
+    /** One build never opens more than the account may. */
+    browsers: Math.min(int(env.CAPTURE_BROWSERS, 2, 1, 64), maxConcurrentBrowsers),
     /** Pages are free; browsers are not. */
     pages: int(env.CAPTURE_PAGES, 4, 1, 16),
     /** Workers Paid includes 10; each browser above that is billed monthly. */
-    maxConcurrentBrowsers: int(env.MAX_CONCURRENT_BROWSERS, 10, 1, 200),
+    maxConcurrentBrowsers,
     browserMinutesPerDay: int(env.BROWSER_MINUTES_PER_DAY, 120, 1, 100_000),
     maxSnapshotsPerBuild: int(env.MAX_SNAPSHOTS_PER_BUILD, 5000, 1, 100_000),
     maxBuildBytes: int(env.MAX_BUILD_MB, 300, 1, 10_000) * 1024 * 1024,

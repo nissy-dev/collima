@@ -116,6 +116,12 @@ function fromGitHub(env, event) {
   };
 }
 
+/** A detached checkout, the default of GitLab CI and Jenkins, names no branch: git prints "HEAD". */
+function checkedOutBranch() {
+  const branch = git("rev-parse", "--abbrev-ref", "HEAD");
+  return branch === "HEAD" ? undefined : branch;
+}
+
 function detectGit() {
   const env = process.env;
   const inActions = Boolean(env.GITHUB_EVENT_NAME);
@@ -132,7 +138,7 @@ function detectGit() {
     ...fromCi,
     wrongCheckout: wrongCheckout ? checkedOut : undefined,
     commit: fromCi.commit || checkedOut,
-    branch: fromCi.branch || (inActions ? undefined : git("rev-parse", "--abbrev-ref", "HEAD")),
+    branch: fromCi.branch || (inActions ? undefined : checkedOutBranch()),
     message: fromCi.message || git("log", "-1", "--pretty=%s"),
   };
 }

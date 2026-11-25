@@ -6,6 +6,7 @@ import {
   captureStory,
   closeBrowser,
   openCapturePage,
+  SLOT_WAIT_MS,
 } from "../src/worker/capture";
 import type { Env } from "../src/worker/env";
 import { LOOKS_RENDERED, RENDER_STATE, SETTLE } from "../src/worker/inpage";
@@ -124,6 +125,14 @@ describe("captureStory", () => {
     );
   });
 
+  it("keeps the capture URL out of a navigation error, which is stored on the build", async () => {
+    const url = "https://vrt.test/_sb/b/t/iframe.html?id=a--a";
+    const error = await capture(fakePage({ gotoError: new Error(`net::ERR_ABORTED at ${url}`) })).catch(
+      (err: Error) => err.message,
+    );
+    expect(error).toBe("net::ERR_ABORTED at the story");
+  });
+
   describe("when the story never reports that it rendered", () => {
     beforeEach(() => {
       vi.useFakeTimers();
@@ -189,14 +198,29 @@ describe("acquireBrowser", () => {
     });
   });
 
-  it("refuses to open more browsers than MAX_CONCURRENT_BROWSERS", async () => {
+  it("waits, then refuses, rather than open more browsers than MAX_CONCURRENT_BROWSERS", async () => {
+    vi.useFakeTimers();
     client.limits.mockResolvedValue({ activeSessions: [{}, {}, {}] } as never);
-    await expect(acquire(env, null, 3, "vrt.test")).rejects.toThrow(
+    const refused = expect(acquire(env, null, 3, "vrt.test")).rejects.toThrow(
       /3 browsers are already open \(limit 3\)/,
     );
+    await vi.advanceTimersByTimeAsync(SLOT_WAIT_MS + 10_000);
+    await refused;
     expect(client.launch).not.toHaveBeenCalled();
 
     expect(await acquire(env, null, 4, "vrt.test")).toBe(browser);
+  });
+
+  it("launches once another build closes a browser while it waits", async () => {
+    vi.useFakeTimers();
+    client.limits
+      .mockResolvedValueOnce({ activeSessions: [{}, {}, {}] } as never)
+      .mockResolvedValueOnce({ activeSessions: [{}, {}, {}] } as never)
+      .mockResolvedValue({ activeSessions: [{}, {}], allowedBrowserAcquisitions: 1 } as never);
+    const launched = acquire(env, null, 3, "vrt.test");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await launched).toBe(browser);
+    expect(client.launch).toHaveBeenCalledTimes(1);
   });
 
   it("still launches where limits cannot be listed", async () => {

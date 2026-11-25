@@ -389,6 +389,49 @@ describe("vrt upload", () => {
     expect(await builds()).toEqual([]);
   });
 
+  it("asks for the branch of a detached checkout, as GitLab CI and Jenkins make, outside GitHub Actions", async () => {
+    const sb = await writeStorybook("detached", storybook({ "a--a": {} }));
+    const repo = sb;
+    const git = (...args) =>
+      new Promise((resolve, reject) =>
+        execFile(
+          "git",
+          args,
+          {
+            cwd: repo,
+            env: { PATH: process.env.PATH, HOME: repo, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t" },
+          },
+          (error) => (error ? reject(error) : resolve()),
+        ),
+      );
+    await git("init", "-q", "-b", "main");
+    await git(
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@example.com",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "a",
+    );
+    await git("checkout", "-q", "--detach");
+
+    const result = await new Promise((resolve) =>
+      execFile(
+        process.execPath,
+        [join(process.cwd(), "cli/vrt.mjs"), "upload", sb, "--no-wait"],
+        { cwd: repo, env: { PATH: process.env.PATH, VRT_URL: url, VRT_TOKEN: token } },
+        (error, _stdout, stderr) => resolve({ code: error ? error.code : 0, stderr }),
+      ),
+    );
+
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("Pass --branch and --commit");
+    expect(await builds()).toEqual([]);
+  });
+
   it("takes the pull request of a merge queue run behind a workflow_run", async () => {
     const sb = await writeStorybook("queued-run", storybook({ "a--a": {} }));
     const queue = "gh-readonly-queue/main/pr-12-0123456789abcdef0123456789abcdef01234567";

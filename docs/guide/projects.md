@@ -86,6 +86,10 @@ Outside GitHub Actions, run the CLI directly. It has no dependencies and needs N
 node cli/vrt.mjs upload storybook-static --url https://... --token vrt_... --branch my-branch --commit <sha>
 ```
 
+Without `--branch`, the CLI takes the branch that git has checked out. CI services that check out a
+commit rather than a branch (GitLab CI and Jenkins by default) have none, so pass `--branch` there, and
+`--pr` for a merge or pull request.
+
 Run `node cli/vrt.mjs --help` for every option. Behind Cloudflare Access, set `CF_ACCESS_CLIENT_ID`
 and `CF_ACCESS_CLIENT_SECRET` (a service token).
 

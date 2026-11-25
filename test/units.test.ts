@@ -115,6 +115,13 @@ describe("limits", () => {
     });
   });
 
+  it("never lets one build open more browsers than the account may", () => {
+    expect(limits({ CAPTURE_BROWSERS: "16" } as Env)).toMatchObject({
+      browsers: 10,
+      maxConcurrentBrowsers: 10,
+    });
+  });
+
   it("clamps values that are out of range", () => {
     const env = { CAPTURE_BROWSERS: "1000", CAPTURE_PAGES: "1000", MAX_CONCURRENT_BROWSERS: "100000" } as Env;
     expect(limits(env)).toMatchObject({ browsers: 64, pages: 16, maxConcurrentBrowsers: 200 });
