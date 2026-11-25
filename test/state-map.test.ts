@@ -157,6 +157,7 @@ class Replay {
           workflows: t.startedWorkflows.filter((workflowId) => workflowId === id).length,
           stopped: t.terminatedWorkflows.includes(id),
           failing: this.cancelledBeforeFailStep(id),
+          captureLink: build?.capture_key != null,
         };
       }),
     );
@@ -173,6 +174,7 @@ function predicted(state: State): Json[] {
       workflows: b.workflows,
       stopped: b.workflow === "stopped",
       failing: b.workflow === "fail",
+      captureLink: b.status === "capturing",
     }));
 }
 

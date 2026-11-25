@@ -69,7 +69,7 @@ describe("each route turns away the callers it is not listed for", () => {
     async (route) => {
       const [method, path] = route.split(" ") as [string, string];
       for (const caller of CALLERS) {
-        const res = await call(t, requestPath(path).replace("/_sb/x/x/", "/_sb/x/not-a-token/"), {
+        const res = await call(t, requestPath(path).replace(/^(\/_\w+\/x\/)x\//, "$1not-a-token/"), {
           method,
           ...credentials[caller],
         });

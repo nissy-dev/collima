@@ -1,6 +1,6 @@
 # 0004. Serve uploaded Storybooks sandboxed behind capability links
 
-- Status: Accepted
+- Status: Superseded by 0016
 - Date: 2026-11-15
 
 ## Context

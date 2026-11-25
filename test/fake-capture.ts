@@ -6,6 +6,7 @@ type Render = Outcome | (() => Promise<Outcome>);
 export const fake = {
   renders: new Map<string, Render>(),
   calls: [] as string[],
+  urls: [] as string[],
   failOnce: new Set<string>(),
   browsers: 0,
   allowedHosts: [] as string[],
@@ -15,6 +16,7 @@ export const fake = {
   reset() {
     this.renders.clear();
     this.calls.length = 0;
+    this.urls.length = 0;
     this.failOnce.clear();
     this.browsers = 0;
     this.allowedHosts.length = 0;
@@ -49,6 +51,7 @@ const driver = {
   async captureStory(page: { viewport: number }, opts: { url: string }) {
     const id = new URL(opts.url).searchParams.get("id") ?? "";
     fake.calls.push(`${id}@${page.viewport}`);
+    fake.urls.push(opts.url);
     if (fake.failOnce.delete(id)) return { ok: false, error: "Timed out", retryable: true };
     const configured = fake.renders.get(id);
     const render = typeof configured === "function" ? await configured() : configured;

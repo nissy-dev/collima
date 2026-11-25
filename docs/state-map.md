@@ -58,7 +58,8 @@ each one turns away every caller not named for it.
 | CI              | Upload one file of the build                                                                       | `PUT /api/ci/builds/:id/files/:hash`           | upload token                           |
 | CI              | Start capturing the build                                                                          | `POST /api/ci/builds/:id/finalize`             | upload token                           |
 | CI              | Wait for the result of the build                                                                   | `GET /api/ci/builds/:id`                       | upload token                           |
-| Capture browser | Browse or capture the Storybook of a build                                                         | `GET /_sb/:buildId/:token/*`                   | whoever has the build's Storybook link |
+| Reviewer        | Browse the Storybook of a build                                                                    | `GET /_sb/:buildId/:token/*`                   | whoever has the build's Storybook link |
+| Capture browser | Load the Storybook of a build while capturing it                                                   | `GET /_capture/:buildId/:token/*`              | whoever has the build's Storybook link |
 | Reviewer        | Look at a screenshot or a diff                                                                     | `GET /img/:buildId/:snapshotId/:kind`          | signed-in user                         |
 | Reviewer        | List the projects                                                                                  | `GET /api/projects`                            | signed-in user                         |
 | Reviewer        | Create a project and its upload token                                                              | `POST /api/projects`                           | signed-in user                         |

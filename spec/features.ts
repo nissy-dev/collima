@@ -4,7 +4,7 @@ export type Caller = "nobody" | "upload token" | "MCP token" | "signed-in user";
 
 export const CALLERS: Caller[] = ["nobody", "upload token", "MCP token", "signed-in user"];
 
-/** `public`: anyone; `link`: whoever has a build's unguessable Storybook link; else exactly these callers. */
+/** `public`: anyone; `link`: whoever has an unguessable link to a build's Storybook; else exactly these callers. */
 export type Access = "public" | "link" | Caller[];
 
 export interface Feature {
@@ -94,9 +94,15 @@ export const FEATURES: Feature[] = [
   ci("Wait for the result of the build", "GET /api/ci/builds/:id"),
 
   {
-    what: "Browse or capture the Storybook of a build",
-    who: "Capture browser",
+    what: "Browse the Storybook of a build",
+    who: "Reviewer",
     route: "GET /_sb/:buildId/:token/*",
+    access: "link",
+  },
+  {
+    what: "Load the Storybook of a build while capturing it",
+    who: "Capture browser",
+    route: "GET /_capture/:buildId/:token/*",
     access: "link",
   },
 

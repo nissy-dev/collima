@@ -98,11 +98,7 @@ export async function browserCloseReason(env: Env, sessionId: string): Promise<s
   }
 }
 
-export async function openCapturePage(
-  browser: Browser,
-  viewport: number,
-  headers?: Record<string, string>,
-): Promise<Page> {
+export async function openCapturePage(browser: Browser, viewport: number): Promise<Page> {
   const context = await browser.createBrowserContext();
   try {
     const page = await context.newPage();
@@ -125,7 +121,6 @@ export async function openCapturePage(
       { name: "prefers-reduced-motion", value: "reduce" },
       { name: "prefers-color-scheme", value: "light" },
     ]);
-    if (headers) await page.setExtraHTTPHeaders(headers);
     await page.evaluateOnNewDocument(INSTALL_RENDER_WATCHER);
     return page;
   } catch (err) {

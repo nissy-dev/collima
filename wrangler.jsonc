@@ -10,7 +10,7 @@
   "assets": {
     "not_found_handling": "single-page-application",
     // Everything that is not the SPA goes to the Worker first.
-    "run_worker_first": ["/api/*", "/auth/*", "/img/*", "/_sb/*", "/mcp"]
+    "run_worker_first": ["/api/*", "/auth/*", "/img/*", "/_sb/*", "/_capture/*", "/mcp"]
   },
 
   "d1_databases": [

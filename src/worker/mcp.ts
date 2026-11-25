@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { AppEnv } from "./auth";
 import type { ApiTokenRow, BuildRow, Env, ProjectRow, SnapshotRow } from "./env";
 import { buildUrl, countSnapshots } from "./pipeline";
-import { keys, storybookToken } from "./storage";
+import { keys, storybookPath } from "./storage";
 import { now, sha256Hex } from "./util";
 
 const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -178,7 +178,7 @@ const TOOLS: Tool[] = [
         viewports: JSON.parse(build.viewports),
         baseline,
         counts: await countSnapshots(env, build.id),
-        storybookUrl: `${origin}/_sb/${build.id}/${await storybookToken(env, build.id, "view")}/index.html`,
+        storybookUrl: `${origin}${await storybookPath(env, build.id)}index.html`,
         snapshots: results.slice(0, MAX_LISTED_SNAPSHOTS).map(summarizeSnapshot),
         truncated: results.length > MAX_LISTED_SNAPSHOTS,
       });
@@ -217,12 +217,12 @@ const TOOLS: Tool[] = [
         diff: snapshot.diff_hash,
       };
       const wanted = Array.isArray(args.images) && args.images.length > 0 ? args.images : Object.keys(hashes);
-      const token = await storybookToken(env, build.id, "view");
+      const storybook = await storybookPath(env, build.id);
       const content = text({
         ...summarizeSnapshot(snapshot),
         buildId: build.id,
         buildUrl: buildUrl(build),
-        storyUrl: `${origin}/_sb/${build.id}/${token}/iframe.html?id=${encodeURIComponent(snapshot.story_id)}&viewMode=story`,
+        storyUrl: `${origin}${storybook}iframe.html?id=${encodeURIComponent(snapshot.story_id)}&viewMode=story`,
       });
       for (const kind of ["current", "baseline", "diff"] as const) {
         const hash = hashes[kind];

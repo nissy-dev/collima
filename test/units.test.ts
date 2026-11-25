@@ -2,7 +2,14 @@ import { describe, expect, it } from "vitest";
 import type { Env } from "../src/worker/env";
 import { limits, utcDay } from "../src/worker/limits";
 import { forgetSigningKey } from "../src/worker/secret";
-import { keys, storybookToken } from "../src/worker/storage";
+import {
+  capturePath,
+  captureToken,
+  keys,
+  storybookPath,
+  VIEW_LINK_MS,
+  viewTokenLifetime,
+} from "../src/worker/storage";
 import { contentTypeFor, hmacHex, randomHex, safeEqual, sha256Hex } from "../src/worker/util";
 import { createTestEnv } from "./helpers";
 
@@ -52,17 +59,35 @@ describe("storage", () => {
     expect(keys.manifest("b1").startsWith(keys.buildPrefix("b1"))).toBe(true);
   });
 
-  it("derives a different Storybook token per build, per purpose and per signing key", async () => {
+  it("signs a Storybook link per build and per signing key, and lets it expire", async () => {
     const { env } = await createTestEnv();
-    const view = await storybookToken(env, "b1", "view");
-    expect(view).toMatch(/^[0-9a-f]{40}$/);
-    expect(await storybookToken(env, "b1", "view")).toBe(view);
-    expect(await storybookToken(env, "b1", "capture")).not.toBe(view);
-    expect(await storybookToken(env, "b2", "view")).not.toBe(view);
+    const at = Date.UTC(2026, 0, 1, 10, 30);
+    const path = await storybookPath(env, "b1", at);
+    expect(path).toMatch(/^\/_sb\/b1\/\d+-[0-9a-f]{40}\/$/);
+    expect(await storybookPath(env, "b1", at + 20 * 60_000), "the same within the hour").toBe(path);
+    const token = path.split("/")[3] ?? "";
+
+    expect(await viewTokenLifetime(env, "b1", token, at)).toBe(VIEW_LINK_MS + 30 * 60_000);
+    expect(await viewTokenLifetime(env, "b1", token, at + VIEW_LINK_MS + 30 * 60_000)).toBe(0);
+    expect(await viewTokenLifetime(env, "b2", token, at), "only its own build").toBeNull();
+    const [expiresAt, signature] = token.split("-");
+    expect(
+      await viewTokenLifetime(env, "b1", `${Number(expiresAt) + 3_600_000}-${signature}`, at),
+      "the expiry is signed",
+    ).toBeNull();
 
     await env.DB.prepare("DELETE FROM settings WHERE key = 'signing_key'").run();
     forgetSigningKey();
-    expect(await storybookToken(env, "b1", "view")).not.toBe(view);
+    expect(await viewTokenLifetime(env, "b1", token, at)).toBeNull();
+  });
+
+  it("signs a capture link with the key of one capture", async () => {
+    const { env } = await createTestEnv();
+    const token = await captureToken(env, "b1", "k1");
+    expect(token).toMatch(/^[0-9a-f]{40}$/);
+    expect(await captureToken(env, "b1", "k2")).not.toBe(token);
+    expect(await captureToken(env, "b2", "k1")).not.toBe(token);
+    expect(await capturePath(env, "b1", "k1")).toBe(`/_capture/b1/${token}/`);
   });
 });
 

@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/worker/index";
 import { forgetSigningKey } from "../src/worker/secret";
-import { storybookToken } from "../src/worker/storage";
+import { storybookPath, VIEW_LINK_MS } from "../src/worker/storage";
 import { sha256Hex } from "../src/worker/util";
 import { fake, installFakeCapture } from "./fake-capture";
 import {
@@ -699,12 +699,48 @@ describe("hosted Storybook", () => {
     expect(res.headers.get("x-content-type-options")).toBe("nosniff");
   });
 
-  it("sandboxes the link the capturing browser uses too, because a story can leak its own URL", async () => {
-    const captureToken = await storybookToken(t.env, id, "capture");
-    const res = await call(t, `/_sb/${id}/${captureToken}/iframe.html`);
-    expect(res.status).toBe(200);
-    expect(res.headers.get("content-security-policy")).toMatch(/^sandbox /);
-    expect(res.headers.get("content-security-policy")).not.toContain("allow-same-origin");
+  it("opens the capture link only while its build captures, sandboxed as well", async () => {
+    const pathOf = (url: string) => {
+      const parsed = new URL(url);
+      return parsed.pathname + parsed.search;
+    };
+    let during: Response | undefined;
+    fake.renders.set("a--a", async () => {
+      during = await call(t, pathOf(fake.urls.at(-1) ?? ""));
+      return solid(10, 10, [0, 0, 0]);
+    });
+    const next = await build(t, token, storybook({ "a--a": {} }, { v: "2" }), { branch: "main" });
+    const captureUrl = pathOf(fake.urls.at(-1) ?? "");
+    expect(captureUrl).toMatch(new RegExp(`^/_capture/${next}/[0-9a-f]{40}/iframe\\.html\\?`));
+
+    expect(during?.status).toBe(200);
+    expect(during?.headers.get("content-security-policy")).toMatch(/^sandbox /);
+    expect(during?.headers.get("content-security-policy")).not.toContain("allow-same-origin");
+    expect(during?.headers.get("cache-control")).toBe("no-store");
+    expect((await call(t, captureUrl)).status, "the capture is over").toBe(404);
+    expect((await call(t, captureUrl.replace("/_capture/", "/_sb/"))).status).toBe(404);
+  });
+
+  it("forgets the capture key whenever a build leaves capturing", async () => {
+    for (const status of ["uploading", "comparing", "failed"]) {
+      await t.env.DB.prepare("UPDATE builds SET status = 'capturing', capture_key = 'k' WHERE id = ?")
+        .bind(id)
+        .run();
+      await t.env.DB.prepare("UPDATE builds SET status = ? WHERE id = ?").bind(status, id).run();
+      const row = await t.env.DB.prepare("SELECT capture_key FROM builds WHERE id = ?")
+        .bind(id)
+        .first<{ capture_key: string | null }>();
+      expect(row?.capture_key, status).toBeNull();
+    }
+  });
+
+  it("refuses a view link after it expires", async () => {
+    const old = await storybookPath(t.env, id, Date.now() - VIEW_LINK_MS - 2 * 60 * 60_000);
+    const res = await call(t, `${old}iframe.html`);
+    expect(res.status).toBe(403);
+    expect(await res.text()).toContain("expired");
+    const fresh = await call(t, `${base}iframe.html`);
+    expect(fresh.headers.get("cache-control")).toMatch(/^private, max-age=\d+$/);
   });
 
   it("answers a conditional request with 304", async () => {
@@ -716,7 +752,7 @@ describe("hosted Storybook", () => {
   });
 
   it("hides everything behind the token", async () => {
-    const wrong = base.replace(/\/[0-9a-f]{40}\/$/, `/${"0".repeat(40)}/`);
+    const wrong = base.replace(/-[0-9a-f]{40}\/$/, `-${"0".repeat(40)}/`);
     expect(wrong).not.toBe(base);
     expect((await call(t, `${wrong}iframe.html`, { cookie })).status).toBe(404);
     expect((await call(t, `${base}missing.js`)).status).toBe(404);

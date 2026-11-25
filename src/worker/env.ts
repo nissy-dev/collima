@@ -28,9 +28,6 @@ export interface Env {
 
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
-  // Service token the capture browser presents behind Cloudflare Access.
-  CF_ACCESS_CLIENT_ID?: string;
-  CF_ACCESS_CLIENT_SECRET?: string;
 }
 
 export interface CaptureParams {
@@ -85,6 +82,8 @@ export interface BuildRow {
   status: BuildStatus;
   viewports: string;
   origin: string | null;
+  /** Set only while capturing; see migrations/0009_capture_key.sql. */
+  capture_key: string | null;
   content_hash: string | null;
   reused_from: string | null;
   browser_ms: number;

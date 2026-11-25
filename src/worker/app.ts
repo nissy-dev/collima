@@ -16,7 +16,16 @@ import type { ApiTokenRow, BuildRow, Env, ProjectRow, SnapshotRow } from "./env"
 import { browserMsToday, limits } from "./limits";
 import { MCP_TOKEN_PREFIX, mcp } from "./mcp";
 import { buildUrl, countSnapshots, isReviewable, reviewSnapshots } from "./pipeline";
-import { getManifest, IMAGE_KINDS, type ImageKind, keys, type Manifest, storybookToken } from "./storage";
+import {
+  captureToken,
+  getManifest,
+  IMAGE_KINDS,
+  type ImageKind,
+  keys,
+  type Manifest,
+  storybookPath,
+  viewTokenLifetime,
+} from "./storage";
 import { templateUpdateAvailable } from "./template-update";
 import { contentTypeFor, now, randomHex, safeEqual, sha256Hex } from "./util";
 
@@ -35,7 +44,7 @@ const NO_FRAMING = { "x-frame-options": "DENY", "content-security-policy": "fram
 
 app.use("*", async (c, next) => {
   await next();
-  if (c.req.path.startsWith("/_sb/")) return;
+  if (c.req.path.startsWith("/_sb/") || c.req.path.startsWith("/_capture/")) return;
   for (const [name, value] of Object.entries(NO_FRAMING)) c.res.headers.set(name, value);
 });
 
@@ -381,9 +390,9 @@ async function supersedeOlderBuilds(env: Env, build: BuildRow): Promise<void> {
 
 async function claimUploadingBuild(env: Env, id: string): Promise<boolean> {
   const claimed = await env.DB.prepare(
-    "UPDATE builds SET status = 'capturing' WHERE id = ? AND status = 'uploading'",
+    "UPDATE builds SET status = 'capturing', capture_key = ? WHERE id = ? AND status = 'uploading'",
   )
-    .bind(id)
+    .bind(randomHex(16), id)
     .run();
   return claimed.meta.changes > 0;
 }
@@ -462,35 +471,25 @@ function storybookFilePath(encoded: string): string | null {
   }
 }
 
-app.get("/_sb/:buildId/:token/*", async (c) => {
-  const { buildId, token } = c.req.param();
-  const [viewToken, captureToken] = await Promise.all([
-    storybookToken(c.env, buildId, "view"),
-    storybookToken(c.env, buildId, "capture"),
-  ]);
-  if (!(await safeEqual(token, captureToken)) && !(await safeEqual(token, viewToken))) {
-    return c.text("Not found", 404);
-  }
-
-  const prefix = `/_sb/${buildId}/${token}/`;
+async function serveStorybookFile(
+  c: Context<App>,
+  build: { id: string; project_id: string },
+  prefix: string,
+  cacheControl: string,
+): Promise<Response> {
   const path = storybookFilePath(new URL(c.req.url).pathname.slice(prefix.length));
   if (path === null) return c.text("Not found", 404);
-  const manifest = await getManifest(c.env, buildId);
+  const manifest = await getManifest(c.env, build.id);
   const hash = manifest?.[path];
   if (!hash) return c.text("Not found", 404);
   if (c.req.header("if-none-match") === `"${hash}"`) return c.body(null, 304);
-
-  const build = await c.env.DB.prepare("SELECT project_id FROM builds WHERE id = ?")
-    .bind(buildId)
-    .first<{ project_id: string }>();
-  if (!build) return c.text("Not found", 404);
   const obj = await c.env.BUCKET.get(keys.file(build.project_id, hash));
   if (!obj) return c.text("Not found", 404);
 
   const headers = new Headers({
     "content-type": contentTypeFor(path),
     etag: `"${hash}"`,
-    "cache-control": "private, max-age=86400",
+    "cache-control": cacheControl,
     "x-content-type-options": "nosniff",
     "x-robots-tag": "noindex",
   });
@@ -502,6 +501,39 @@ app.get("/_sb/:buildId/:token/*", async (c) => {
   );
   headers.set("access-control-allow-origin", "*");
   return new Response(obj.body, { headers });
+}
+
+async function projectOfBuild(env: Env, buildId: string): Promise<{ id: string; project_id: string } | null> {
+  return env.DB.prepare("SELECT id, project_id FROM builds WHERE id = ?")
+    .bind(buildId)
+    .first<{ id: string; project_id: string }>();
+}
+
+app.get("/_sb/:buildId/:token/*", async (c) => {
+  const { buildId, token } = c.req.param();
+  const lifetime = await viewTokenLifetime(c.env, buildId, token);
+  if (lifetime === null) return c.text("Not found", 404);
+  if (lifetime <= 0) {
+    return c.text("This link to the Storybook has expired. Open the Storybook again from collima.", 403);
+  }
+  const build = await projectOfBuild(c.env, buildId);
+  if (!build) return c.text("Not found", 404);
+  const maxAge = Math.min(86_400, Math.floor(lifetime / 1000));
+  return serveStorybookFile(c, build, `/_sb/${buildId}/${token}/`, `private, max-age=${maxAge}`);
+});
+
+app.get("/_capture/:buildId/:token/*", async (c) => {
+  const { buildId, token } = c.req.param();
+  const build = await c.env.DB.prepare(
+    "SELECT id, project_id, capture_key FROM builds WHERE id = ? AND status = 'capturing'",
+  )
+    .bind(buildId)
+    .first<{ id: string; project_id: string; capture_key: string | null }>();
+  if (!build?.capture_key) return c.text("Not found", 404);
+  if (!(await safeEqual(token, await captureToken(c.env, buildId, build.capture_key)))) {
+    return c.text("Not found", 404);
+  }
+  return serveStorybookFile(c, build, `/_capture/${buildId}/${token}/`, "no-store");
 });
 
 const requireUser = createMiddleware<App>(async (c, next) => {
@@ -617,7 +649,7 @@ app.get("/api/demo/builds/:id", async (c) => {
     build: publicBuild(data.build),
     baseline: data.baseline,
     counts: await countSnapshots(c.env, data.build.id),
-    storybookUrl: `/_sb/${data.build.id}/${await storybookToken(c.env, data.build.id, "view")}/index.html`,
+    storybookUrl: `${await storybookPath(c.env, data.build.id)}index.html`,
     snapshots: data.snapshots.map(publicSnapshot),
   });
 });
@@ -638,7 +670,7 @@ app.get("/api/demo/img/:buildId/:snapshotId/:kind", async (c) => {
 app.get("/api/demo/storybook", async (c) => {
   const buildId = await latestDemoBuildId(c.env, c.req.query("branch"));
   if (!buildId) return c.json({ error: "Demo build not found" }, 404);
-  return c.redirect(`/_sb/${buildId}/${await storybookToken(c.env, buildId, "view")}/index.html`);
+  return c.redirect(`${await storybookPath(c.env, buildId)}index.html`);
 });
 
 api.get("/projects", async (c) => {
@@ -732,7 +764,7 @@ api.get("/projects/:id/storybook", async (c) => {
     .bind(project.id, branch, project.default_branch)
     .first<{ id: string }>();
   if (!build) return c.json({ error: `No build on branch ${branch} yet` }, 404);
-  return c.redirect(`/_sb/${build.id}/${await storybookToken(c.env, build.id, "view")}/index.html`);
+  return c.redirect(`${await storybookPath(c.env, build.id)}index.html`);
 });
 
 api.get("/builds/:id", async (c) => {
@@ -759,7 +791,7 @@ api.get("/builds/:id", async (c) => {
     build: publicBuild(build),
     baseline,
     counts: await countSnapshots(c.env, build.id),
-    storybookUrl: `/_sb/${build.id}/${await storybookToken(c.env, build.id, "view")}/index.html`,
+    storybookUrl: `${await storybookPath(c.env, build.id)}index.html`,
     snapshots: results.map(publicSnapshot),
   });
 });

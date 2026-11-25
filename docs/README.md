@@ -45,3 +45,4 @@ new record and set the old one's status to `Superseded by NNNN`.
 - [0013. Bind automatic decisions to GitHub Actions provenance](adr/0013-trusted-ci-provenance.md)
 - [0014. Search builds on the server and snapshots in the browser](adr/0014-search-builds-on-server-snapshots-in-browser.md)
 - [0015. Trust the upload token and accept default-branch builds by branch](adr/0015-auto-accept-default-branch-by-branch.md)
+- [0016. Serve uploaded Storybooks sandboxed behind short-lived links](adr/0016-short-lived-storybook-links.md)

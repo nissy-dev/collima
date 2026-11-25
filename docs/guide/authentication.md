@@ -21,9 +21,23 @@ created keep working until someone revokes them. To sign everyone out at once, d
 deploy again; a new key is generated on the next request. With Cloudflare Access the identity is
 checked on every request.
 
-When Cloudflare Access protects the whole hostname, CI, the capturing browser and MCP clients have to
-get through Access as well. Create a service token and set `CF_ACCESS_CLIENT_ID` /
-`CF_ACCESS_CLIENT_SECRET` as environment variables in CI and as secrets of the same name on the Worker.
+When Cloudflare Access protects the whole hostname, CI and MCP clients have to get through Access as
+well. Create a service token and set `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` as environment
+variables in CI.
+
+The browser that takes the screenshots cannot sign in to Access. Add a second self-hosted Access
+application for `<your hostname>/_capture/*` with one policy whose action is **Bypass** and which
+includes **Everyone**; the more specific path takes precedence over the application that covers the
+whole hostname. The Worker checks that path itself: each
+link under it belongs to one build and works only while that build is being captured. Everything
+else, including the Storybook links people open under `/_sb/`, stays behind Access.
+
+## Links to hosted Storybooks
+
+A link to a hosted Storybook (**Open Storybook** in a build, or `storybookUrl` over MCP) works for
+whoever has it, without signing in, for 24 to 25 hours. After that, open the Storybook again from
+collima to get a new link. Behind Cloudflare Access the link also needs an Access sign-in. To make
+every link stop working at once, replace the signing key as described above.
 
 ## Programs
 

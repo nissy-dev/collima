@@ -6,7 +6,7 @@ import { diffPng } from "./diff";
 import type { BuildRow, BuildStatus, Env, ProjectRow, SnapshotRow } from "./env";
 import { type Counts, reportToGitHub } from "./github";
 import { browserMsToday, limits, recordBrowserTime } from "./limits";
-import { getManifest, type ImageKind, keys, storybookToken } from "./storage";
+import { capturePath, getManifest, type ImageKind, keys } from "./storage";
 import { now, sha256Hex } from "./util";
 
 /** A failed workflow step is retried as a whole. */
@@ -110,7 +110,6 @@ function pngSize(png: Uint8Array): { width: number; height: number } {
 }
 
 type Browser = Awaited<ReturnType<typeof browserDriver.acquireBrowser>>;
-type CaptureHeaders = Parameters<typeof browserDriver.openCapturePage>[2];
 
 const PNG = { httpMetadata: { contentType: "image/png" } };
 
@@ -223,15 +222,6 @@ export async function captureBatch(
   return { remaining: left?.n ?? 0, sessionId: nextSessionId };
 }
 
-function captureHeaders(env: Env): CaptureHeaders {
-  return env.CF_ACCESS_CLIENT_ID && env.CF_ACCESS_CLIENT_SECRET
-    ? {
-        "CF-Access-Client-Id": env.CF_ACCESS_CLIENT_ID,
-        "CF-Access-Client-Secret": env.CF_ACCESS_CLIENT_SECRET,
-      }
-    : undefined;
-}
-
 async function captureInBrowser(
   env: Env,
   build: BuildRow,
@@ -246,11 +236,10 @@ async function captureInBrowser(
     );
   }
   if (!build.origin) throw new NonRetryableError("The build has no capture origin");
+  if (!build.capture_key) throw new NonRetryableError("The build has no capture link; upload it again");
   const startedAt = Date.now();
-  const token = await storybookToken(env, build.id, "capture");
   const job = {
-    base: `${build.origin}/_sb/${build.id}/${token}/iframe.html`,
-    headers: captureHeaders(env),
+    base: `${build.origin}${await capturePath(env, build.id, build.capture_key)}iframe.html`,
   };
   const allowedHost = new URL(build.origin).hostname;
 
@@ -282,14 +271,14 @@ async function captureQueue(
   env: Env,
   buildId: string,
   browser: Browser,
-  job: { base: string; headers: CaptureHeaders; queue: SnapshotRow[] },
+  job: { base: string; queue: SnapshotRow[] },
 ): Promise<void> {
   let page: Page | null = null;
   let pageViewport = 0;
   const freshPage = async (viewport: number) => {
     if (page) await browserDriver.closeCapturePage(page).catch(() => {});
     pageViewport = viewport;
-    return browserDriver.openCapturePage(browser, viewport, job.headers);
+    return browserDriver.openCapturePage(browser, viewport);
   };
   try {
     for (let row = job.queue.shift(); row; row = job.queue.shift()) {
