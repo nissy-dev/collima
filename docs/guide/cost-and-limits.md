@@ -32,9 +32,15 @@ These limits are on by default so that a mistake cannot turn into a bill (`vars`
 | `MAX_CONCURRENT_BROWSERS` | `10`    | Browsers open at the same time across the account. A build waits up to about 20 minutes for a free slot rather than open more than the 10 that are included                            |
 | `MAX_SNAPSHOTS_PER_BUILD` | `5000`  | Snapshots in one build (stories × viewports)                                                                                                                                           |
 | `MAX_BUILD_MB`            | `300`   | Total size of one uploaded Storybook                                                                                                                                                   |
+| `UPLOAD_MB_PER_DAY`       | `2000`  | Storybook files stored per day (UTC) across all projects. Files an earlier build already stored do not count. With the default and `RETENTION_DAYS`, R2 stays below about 60 GB        |
+| `MAX_BUILDS_PER_DAY`      | `500`   | Builds declared per day (UTC) across all projects. Sending the same upload again (the CLI retrying) does not count                                                                     |
 | `RETENTION_DAYS`          | `30`    | Builds on the default branch are deleted after this many days, with the images and files only they used. The newest good build is kept                                                 |
 | `BRANCH_IDLE_DAYS`        | `7`     | Builds on other branches are deleted once the branch has had no build for this many days. Each other branch keeps its two newest commits and its newest good build, whatever their age |
 | `BRANCH_KEEP_DAYS`        | `7`     | Builds on other branches this recent are kept even when the branch has two newer commits, so the links on a pull request's earlier commits keep working                                |
+
+Once a daily limit is reached, uploads are refused with HTTP 429 and a message naming the variable
+until 00:00 UTC. A build usually stores only the files that changed since the last one, often a few
+MB, so the default upload limit fits a few hundred builds a day.
 
 The default budget (120 minutes a day) is about 7,200 snapshots a day at one second each. Raise
 `BROWSER_MINUTES_PER_DAY` if you run builds with thousands of snapshots several times a day. Today's

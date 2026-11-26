@@ -100,6 +100,8 @@ describe("limits", () => {
       browserMinutesPerDay: 120,
       maxSnapshotsPerBuild: 5000,
       maxBuildBytes: 300 * 1024 * 1024,
+      uploadBytesPerDay: 2000 * 1024 * 1024,
+      maxBuildsPerDay: 500,
       retentionDays: 30,
       branchIdleDays: 7,
       branchKeepDays: 7,

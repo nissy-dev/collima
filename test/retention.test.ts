@@ -286,4 +286,33 @@ describe("cleanup", () => {
     expect(await t.env.BUCKET.head(keys.file("demo", "stale"))).toBeNull();
     expect(await t.env.BUCKET.head(keys.file("demo", "fresh"))).not.toBeNull();
   });
+
+  it("deletes stale files after a few runs when more old builds are kept than one run reads", async () => {
+    const OLD = ago(40);
+    const projects = Array.from({ length: 210 }, (_, i) => `p${i}`);
+    await t.env.DB.batch(
+      projects.flatMap((p) => [
+        t.env.DB.prepare(
+          "INSERT INTO projects (id, name, default_branch, token_hash, created_at) VALUES (?, ?, 'main', ?, 0)",
+        ).bind(p, p, `h-${p}`),
+        t.env.DB.prepare(
+          `INSERT INTO builds (id, project_id, number, branch, commit_sha, base_branch, status, viewports, created_at)
+           VALUES (?, ?, 1, 'main', 'c', 'main', 'passed', '[1280]', ?)`,
+        ).bind(`b-${p}`, p, OLD),
+        t.env.DB.prepare(
+          "INSERT INTO files (project_id, hash, size, last_used_at) VALUES (?, 'used', 1, ?), (?, 'stale', 1, ?)",
+        ).bind(p, OLD, p, OLD),
+      ]),
+    );
+    for (const p of projects) {
+      await t.env.BUCKET.put(keys.manifest(`b-${p}`), JSON.stringify({ "index.json": "used" }));
+    }
+
+    for (let run = 0; run < 3; run++) await cleanup(t.env, NOW);
+
+    const left = await t.env.DB.prepare(
+      "SELECT hash, COUNT(*) AS n FROM files GROUP BY hash ORDER BY hash",
+    ).all();
+    expect(left.results).toEqual([{ hash: "used", n: projects.length }]);
+  });
 });

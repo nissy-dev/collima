@@ -568,6 +568,49 @@ describe("uploading a build", () => {
     expect(stored.results.map((r) => r.hash)).toEqual([described.find((f) => f.path === "a.bin")!.hash]);
   });
 
+  it("refuses new builds past MAX_BUILDS_PER_DAY, but answers a retried request", async () => {
+    t.env.MAX_BUILDS_PER_DAY = "2";
+    const body = (uploadKey: string) => ({ branch: "main", commit: "abc1234", files: valid, uploadKey });
+    const first = await json(await create(body("run-1")));
+    expect((await create(body("run-2"))).status).toBe(200);
+
+    const over = await create(body("run-3"));
+    expect(over.status).toBe(429);
+    expect((await json(over)).error).toMatch(/2 builds .*MAX_BUILDS_PER_DAY/);
+    expect(await json(await create(body("run-1")))).toEqual(first);
+  });
+
+  it("refuses files past UPLOAD_MB_PER_DAY, counted across builds", async () => {
+    t.env.UPLOAD_MB_PER_DAY = "1";
+    const described = await describeFiles({
+      ...storybook({ "a--a": {} }),
+      "a.bin": new Uint8Array(700 * 1024).fill(1),
+      "b.bin": new Uint8Array(700 * 1024).fill(2),
+    });
+    const send = async (path: string) => {
+      const { id } = await json(
+        await create({
+          branch: path,
+          commit: "abc1234",
+          files: described.map(({ path, hash, size }) => ({ path, hash, size })),
+        }),
+      );
+      const file = described.find((f) => f.path === path)!;
+      return call(t, `/api/ci/builds/${id}/files/${file.hash}`, { method: "PUT", token, raw: file.bytes });
+    };
+
+    expect((await send("a.bin")).status).toBe(200);
+    const over = await send("b.bin");
+    expect(over.status).toBe(429);
+    expect((await json(over)).error).toMatch(/1 MB .*UPLOAD_MB_PER_DAY/);
+    const stored = await t.env.DB.prepare("SELECT COUNT(*) AS n FROM files").first<{ n: number }>();
+    expect(stored?.n).toBe(1);
+    const refused = await t.env.DB.prepare(
+      "SELECT uploaded_bytes FROM builds WHERE branch = 'b.bin'",
+    ).first();
+    expect(refused?.uploaded_bytes, "the refused file does not count against its build").toBe(0);
+  });
+
   it("asks only for files it does not have yet", async () => {
     const first = await upload(t, token, files, { branch: "main" });
     expect(first.number).toBe(1);

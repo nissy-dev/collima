@@ -19,6 +19,8 @@ export function limits(env: Env) {
     browserMinutesPerDay: int(env.BROWSER_MINUTES_PER_DAY, 120, 1, 100_000),
     maxSnapshotsPerBuild: int(env.MAX_SNAPSHOTS_PER_BUILD, 5000, 1, 100_000),
     maxBuildBytes: int(env.MAX_BUILD_MB, 300, 1, 10_000) * 1024 * 1024,
+    uploadBytesPerDay: int(env.UPLOAD_MB_PER_DAY, 2000, 1, 1_000_000) * 1024 * 1024,
+    maxBuildsPerDay: int(env.MAX_BUILDS_PER_DAY, 500, 1, 100_000),
     retentionDays: int(env.RETENTION_DAYS, 30, 1, 3650),
     /** A branch with no build for this long is deleted, whatever its commits. */
     branchIdleDays: int(env.BRANCH_IDLE_DAYS, 7, 1, 3650),
@@ -35,6 +37,28 @@ export async function browserMsToday(env: Env): Promise<number> {
     .first<{ browser_ms: number }>();
   return row?.browser_ms ?? 0;
 }
+
+/** Counts `amount` against today's `column` unless that would pass `max`; false when it would. */
+async function reserveToday(
+  env: Env,
+  column: "uploaded_bytes" | "builds",
+  amount: number,
+  max: number,
+): Promise<boolean> {
+  const reserved = await env.DB.prepare(
+    `INSERT INTO usage (day, ${column}) SELECT ?1, ?2 WHERE ?2 <= ?3
+     ON CONFLICT (day) DO UPDATE SET ${column} = ${column} + excluded.${column}
+     WHERE ${column} + excluded.${column} <= ?3`,
+  )
+    .bind(utcDay(), amount, max)
+    .run();
+  return reserved.meta.changes > 0;
+}
+
+export const reserveBuildToday = (env: Env) => reserveToday(env, "builds", 1, limits(env).maxBuildsPerDay);
+
+export const reserveUploadToday = (env: Env, bytes: number) =>
+  reserveToday(env, "uploaded_bytes", bytes, limits(env).uploadBytesPerDay);
 
 export async function recordBrowserTime(env: Env, buildId: string, ms: number): Promise<void> {
   await env.DB.batch([

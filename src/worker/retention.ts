@@ -120,25 +120,28 @@ export async function cleanup(env: Env, nowMs = Date.now()) {
 }
 
 /**
- * An upload refreshes last_used_at of its files, so only builds older than the cutoff can still use a
- * stale file. Returns false when there are too many of them to read in one run.
+ * An upload refreshes last_used_at of its files, so only a build that has not marked its files since the
+ * cutoff can still use a stale file. Each run marks some of them, so that a backlog shrinks over runs;
+ * returns true once none is left.
  */
 async function refreshFilesOfOldBuilds(env: Env, cutoff: number, nowMs: number): Promise<boolean> {
-  const { results } = await env.DB.prepare("SELECT id, project_id FROM builds WHERE created_at < ? LIMIT ?")
-    .bind(cutoff, MAX_OLD_BUILDS_PER_RUN + 1)
+  const { results } = await env.DB.prepare(
+    `SELECT id, project_id FROM builds WHERE COALESCE(files_used_at, created_at) < ?
+     ORDER BY created_at LIMIT ?`,
+  )
+    .bind(cutoff, MAX_OLD_BUILDS_PER_RUN)
     .all<{ id: string; project_id: string }>();
-  if (results.length > MAX_OLD_BUILDS_PER_RUN) return false;
   for (const build of results) {
     const manifest = await getManifest(env, build.id);
-    if (!manifest) continue;
-    await env.DB.prepare(
-      `UPDATE files SET last_used_at = ?
-       WHERE project_id = ? AND hash IN (SELECT value FROM json_each(?))`,
-    )
-      .bind(nowMs, build.project_id, JSON.stringify([...new Set(Object.values(manifest))]))
-      .run();
+    await env.DB.batch([
+      env.DB.prepare(
+        `UPDATE files SET last_used_at = ?
+         WHERE project_id = ? AND hash IN (SELECT value FROM json_each(?))`,
+      ).bind(nowMs, build.project_id, JSON.stringify([...new Set(Object.values(manifest ?? {}))])),
+      env.DB.prepare("UPDATE builds SET files_used_at = ? WHERE id = ?").bind(nowMs, build.id),
+    ]);
   }
-  return true;
+  return results.length < MAX_OLD_BUILDS_PER_RUN;
 }
 
 /**

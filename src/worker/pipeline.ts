@@ -37,6 +37,22 @@ interface IndexEntry {
   tags?: string[];
 }
 
+const MAX_STORY_FIELD_CHARS = 1000;
+
+function checkStoryFields(stories: IndexEntry[]): void {
+  for (const story of stories) {
+    for (const field of ["id", "title", "name"] as const) {
+      const value: unknown = story[field];
+      if (typeof value !== "string" || value.length === 0 || value.length > MAX_STORY_FIELD_CHARS) {
+        throw new NonRetryableError(
+          `The story ${String(story.id).slice(0, 100)} in index.json needs a ${field} of 1 to ` +
+            `${MAX_STORY_FIELD_CHARS} characters`,
+        );
+      }
+    }
+  }
+}
+
 export async function planSnapshots(env: Env, buildId: string): Promise<number> {
   const build = await getBuild(env, buildId);
   const manifest = await getManifest(env, buildId);
@@ -52,6 +68,7 @@ export async function planSnapshots(env: Env, buildId: string): Promise<number> 
     (e) => (e.type ?? "story") === "story" && !e.tags?.includes(SKIP_TAG),
   );
   if (stories.length === 0) throw new NonRetryableError("The Storybook contains no stories to capture");
+  checkStoryFields(stories);
 
   const viewports = JSON.parse(build.viewports) as number[];
   const { maxSnapshotsPerBuild } = limits(env);

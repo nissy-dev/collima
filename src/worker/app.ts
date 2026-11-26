@@ -13,7 +13,7 @@ import {
 import { type BuildPage, listBuilds, parseBuildQuery } from "./build-list";
 import { demoAvailability, latestDemoBuildId, readDemoBuild, readDemoImage, readDemoProject } from "./demo";
 import type { ApiTokenRow, BuildRow, Env, ProjectRow, SnapshotRow } from "./env";
-import { browserMsToday, limits } from "./limits";
+import { browserMsToday, limits, reserveBuildToday, reserveUploadToday } from "./limits";
 import { MCP_TOKEN_PREFIX, mcp } from "./mcp";
 import { buildUrl, countSnapshots, isReviewable, reviewSnapshots } from "./pipeline";
 import {
@@ -293,13 +293,29 @@ async function insertBuild(
   }
 }
 
+async function insertNewBuild(
+  env: Env,
+  project: ProjectRow,
+  request: BuildRequest,
+  origin: string,
+): Promise<DeclaredBuild> {
+  if (!(await reserveBuildToday(env))) {
+    throw new HTTPException(429, {
+      message:
+        `Today's limit of ${limits(env).maxBuildsPerDay} builds is reached. Uploads resume at 00:00 UTC; ` +
+        "raise MAX_BUILDS_PER_DAY to allow more.",
+    });
+  }
+  return insertBuild(env, project, request, origin);
+}
+
 ci.post("/builds", async (c) => {
   const project = c.var.project;
   const request = parseBuildRequest(await readJson(c), limits(c.env).maxBuildBytes);
   const origin = publicOrigin(c.env, c.req.raw);
   const build =
     (await uploadWithKey(c.env, project.id, request.uploadKey)) ??
-    (await insertBuild(c.env, project, request, origin));
+    (await insertNewBuild(c.env, project, request, origin));
   const { id } = build;
 
   const hashes = [...new Set(Object.values(request.manifest))];
@@ -348,6 +364,20 @@ ci.put("/builds/:id/files/:hash", async (c) => {
         error: `The Storybook is above the limit of ${maxBuildBytes / 1024 / 1024} MB (MAX_BUILD_MB).`,
       },
       413,
+    );
+  }
+  if (!(await reserveUploadToday(c.env, bytes.byteLength))) {
+    await c.env.DB.prepare("UPDATE builds SET uploaded_bytes = uploaded_bytes - ? WHERE id = ?")
+      .bind(bytes.byteLength, build.id)
+      .run();
+    const { uploadBytesPerDay } = limits(c.env);
+    return c.json(
+      {
+        error:
+          `Today's upload limit of ${uploadBytesPerDay / 1024 / 1024} MB is reached. Uploads resume at ` +
+          "00:00 UTC; raise UPLOAD_MB_PER_DAY to allow more.",
+      },
+      429,
     );
   }
   await c.env.BUCKET.put(keys.file(build.project_id, hash), bytes);

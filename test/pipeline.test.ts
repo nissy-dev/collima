@@ -736,6 +736,18 @@ describe("failures", () => {
       error: "The Storybook contains no stories to capture",
     });
   });
+
+  it("fails a Storybook whose index.json has a story title longer than the limit, before storing it", async () => {
+    const id = await build(t, token, storybook({ "a--a": { title: "t".repeat(1001) } }), {
+      branch: "main",
+    });
+    expect((await detail(t, cookie, id)).build).toMatchObject({
+      status: "failed",
+      error: expect.stringMatching(/a--a.*1000 characters/),
+    });
+    const rows = await t.env.DB.prepare("SELECT COUNT(*) AS n FROM snapshots").first<{ n: number }>();
+    expect(rows?.n).toBe(0);
+  });
 });
 
 describe("spending limits", () => {

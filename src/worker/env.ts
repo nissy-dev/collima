@@ -16,6 +16,8 @@ export interface Env {
   BROWSER_MINUTES_PER_DAY?: string;
   MAX_SNAPSHOTS_PER_BUILD?: string;
   MAX_BUILD_MB?: string;
+  UPLOAD_MB_PER_DAY?: string;
+  MAX_BUILDS_PER_DAY?: string;
   RETENTION_DAYS?: string;
   BRANCH_IDLE_DAYS?: string;
   BRANCH_KEEP_DAYS?: string;
@@ -88,6 +90,7 @@ export interface BuildRow {
   reused_from: string | null;
   browser_ms: number;
   uploaded_bytes: number;
+  files_used_at: number | null;
   error: string | null;
   created_at: number;
   finished_at: number | null;

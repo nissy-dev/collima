@@ -28,6 +28,7 @@ new record and set the old one's status to `Superseded by NNNN`.
 - [0005. Require trusted CI provenance for automatic decisions](design/0005-authenticated-ci-provenance.md)
 - [0006. Find builds and snapshots in long lists](design/0006-find-builds-and-snapshots.md)
 - [0007. Accept default-branch builds by branch, like other services](design/0007-auto-accept-default-branch.md)
+- [0008. Bound what CI can store in a day](design/0008-daily-upload-limits.md)
 
 ## ADRs
 
