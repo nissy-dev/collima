@@ -38,8 +38,10 @@ aqua install   # once: actionlint, shellcheck, zizmor and cccc at pinned version
 pnpm verify    # Biome, workflow lint, complexity, types, tests, build, audit
 ```
 
-Then **do a security review of the change** before reporting it as finished. This service stores
-credentials, serves HTML uploaded by CI on its own hostname and drives a browser, so check at least:
+Then **do a security review of the change** before reporting it as finished, with the
+`collima-security-review` skill: it starts from the threat model in `docs/threat-model.md` and walks
+the OWASP Top 10 and API Security Top 10. This service stores credentials, serves HTML uploaded by
+CI on its own hostname and drives a browser, so check at least:
 
 - **Authentication and authorization.** Every new route or MCP tool checks who is calling. People
   sign in only through GitHub or Cloudflare Access; there is no shared password. A project's upload

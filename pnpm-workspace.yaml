@@ -3,10 +3,5 @@ allowBuilds:
   workerd: false
 # Only install versions that have been public for at least 7 days (in minutes). See AGENTS.md.
 minimumReleaseAge: 10080
-# Exceptions, each approved by a maintainer. Remove an entry once the version is 7 days old.
-minimumReleaseAgeExclude:
-  # Published 2026-11-10. 1.4.0 pulls in extract-zip and basic-ftp, which have high-severity
-  # advisories; 2.0.0 no longer depends on them.
-  - "@cloudflare/puppeteer@2.0.0"
 # `pnpm add` writes exact versions.
 savePrefix: ""

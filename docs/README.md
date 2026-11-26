@@ -1,7 +1,8 @@
 # Decisions
 
 How to set up and use collima is in the [user guide](guide/README.md), and how to develop it in
-[Develop collima](development.md). This page indexes the decisions behind it.
+[Develop collima](development.md). This page indexes the decisions behind it. What the service
+protects and from whom is in the [threat model](threat-model.md).
 
 Two kinds of records, both numbered and never renumbered:
 
