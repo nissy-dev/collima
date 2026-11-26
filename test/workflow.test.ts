@@ -1,5 +1,7 @@
 import { introspectWorkflowInstance } from "cloudflare:test";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { SLOT_WAIT_MS } from "../src/worker/capture";
+import { CAPTURE_STEP_DEADLINE_MS, STORY_TIMEOUT_MS } from "../src/worker/pipeline";
 import { CAPTURE_STEP_OPTIONS } from "../src/worker/workflow";
 import { fake, installFakeCapture } from "./fake-capture";
 import {
@@ -51,6 +53,14 @@ describe("capture workflow on the Workflows engine", () => {
       retries: { limit: 3, delay: "1 second", backoff: "constant" },
       timeout: "10 minutes",
     });
+  });
+
+  it("ends a capture step before its timeout, after waiting for a browser and finishing the story in progress", () => {
+    const stepTimeoutMs = 10 * 60_000;
+    expect(SLOT_WAIT_MS, "a step that waited for a browser still captures").toBeLessThan(
+      CAPTURE_STEP_DEADLINE_MS,
+    );
+    expect(CAPTURE_STEP_DEADLINE_MS + 2 * STORY_TIMEOUT_MS + 60_000).toBeLessThanOrEqual(stepTimeoutMs);
   });
 
   it("captures, compares and settles a build", async () => {

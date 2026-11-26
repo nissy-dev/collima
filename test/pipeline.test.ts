@@ -1,13 +1,15 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SnapshotStatus } from "../src/worker/env";
 import { utcDay } from "../src/worker/limits";
 import {
+  CAPTURE_STEP_DEADLINE_MS,
   captureBatch,
   chooseBaseline,
   compareBatch,
   copyRemovedBatch,
   markRemoved,
   planSnapshots,
+  STORY_TIMEOUT_MS,
   settleBuild,
 } from "../src/worker/pipeline";
 import { cleanup } from "../src/worker/retention";
@@ -778,6 +780,92 @@ describe("spending limits", () => {
     expect(d.build.status).toBe("failed");
     expect(d.build.error).toMatch(/browser budget of 1 minutes is used up/);
     expect(fake.browsers).toBe(0);
+  });
+
+  describe("within one capture step", () => {
+    const STORIES = Array.from({ length: 10 }, (_, i) => `s--${i}`);
+    const browserMs = async () =>
+      (
+        await t.env.DB.prepare("SELECT browser_ms FROM usage WHERE day = ?").bind(utcDay()).first<{
+          browser_ms: number;
+        }>()
+      )?.browser_ms ?? 0;
+    const eachStoryTakes = (ms: number, during?: (n: number) => Promise<void>) => {
+      for (const [n, id] of STORIES.entries()) {
+        fake.renders.set(id, async () => {
+          vi.setSystemTime(Date.now() + ms);
+          await during?.(n);
+          return WHITE;
+        });
+      }
+    };
+    const planned = async () => {
+      const { id } = await upload(t, token, versionedStorybook("1", STORIES), { branch: "main" });
+      await planSnapshots(t.env, id);
+      return id;
+    };
+
+    beforeEach(() => {
+      t.env.CAPTURE_PAGES = "1";
+      vi.useFakeTimers({ toFake: ["Date"] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("takes no new story after the step's deadline, and leaves the rest for the next step", async () => {
+      eachStoryTakes(2 * 60_000);
+      const id = await planned();
+
+      const { remaining } = await captureBatch(t.env, id, { index: 0, count: 1 }, null);
+
+      const taken = Math.ceil(CAPTURE_STEP_DEADLINE_MS / (2 * 60_000));
+      expect(fake.calls).toHaveLength(taken);
+      expect(remaining).toBe(STORIES.length - taken);
+      expect(await browserMs()).toBe(taken * 2 * 60_000);
+    });
+
+    it("records browser time story by story, and stops when the day's budget is used up", async () => {
+      t.env.BROWSER_MINUTES_PER_DAY = "3";
+      const recordedBefore: number[] = [];
+      eachStoryTakes(60_000, async () => {
+        recordedBefore.push(await browserMs());
+      });
+      const id = await planned();
+
+      const { remaining } = await captureBatch(t.env, id, { index: 0, count: 1 }, null);
+
+      expect(recordedBefore).toEqual([0, 60_000, 120_000]);
+      expect(remaining).toBe(STORIES.length - 3);
+      await expect(captureBatch(t.env, id, { index: 0, count: 1 }, null)).rejects.toThrow(
+        /browser budget of 3 minutes is used up/,
+      );
+    });
+  });
+
+  it("gives up on a story whose page stops answering, and replaces the page", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      fake.renders.set("a--a", () => new Promise(() => {}));
+      const { id } = await upload(t, token, versionedStorybook("1", ["a--a"]), { branch: "main" });
+      await planSnapshots(t.env, id);
+
+      let settled = false;
+      const run = captureBatch(t.env, id, { index: 0, count: 1 }, null).finally(() => {
+        settled = true;
+      });
+      while (!settled) await vi.advanceTimersByTimeAsync(STORY_TIMEOUT_MS);
+      await run;
+
+      expect(fake.calls).toEqual(["a--a@1280", "a--a@1280"]);
+      expect(fake.closedPages).toBe(2);
+      const row = await t.env.DB.prepare("SELECT status, error FROM snapshots WHERE build_id = ?")
+        .bind(id)
+        .first();
+      expect(row).toEqual({ status: "error", error: "Timed out capturing the story" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("stops an older build of the same branch when a newer one arrives", async () => {

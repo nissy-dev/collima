@@ -11,6 +11,13 @@ import { now, sha256Hex } from "./util";
 
 /** A failed workflow step is retried as a whole. */
 export const CAPTURE_BATCH = 48;
+/**
+ * A capture step takes no new story after this, so that it ends before the step's timeout: a step cut
+ * off there may never record its browser time.
+ */
+export const CAPTURE_STEP_DEADLINE_MS = 6 * 60_000;
+/** One attempt at a story; a story is tried twice. */
+export const STORY_TIMEOUT_MS = 75_000;
 const COMPARE_BATCH = 20;
 const REMOVED_COPY_BATCH = 100;
 export const SKIP_TAG = "vrt-skip";
@@ -255,19 +262,22 @@ async function captureInBrowser(
   if (!build.origin) throw new NonRetryableError("The build has no capture origin");
   if (!build.capture_key) throw new NonRetryableError("The build has no capture link; upload it again");
   const startedAt = Date.now();
+  const meter = browserMeter(env, build.id, startedAt);
   const job = {
     base: `${build.origin}${await capturePath(env, build.id, build.capture_key)}iframe.html`,
+    queue: [...rows],
+    mayTakeMore: async () =>
+      Date.now() < startedAt + CAPTURE_STEP_DEADLINE_MS &&
+      (await browserMsToday(env)) < browserMinutesPerDay * 60_000,
+    meter,
   };
   const allowedHost = new URL(build.origin).hostname;
 
   const browser = await browserDriver.acquireBrowser(env, sessionId, maxConcurrentBrowsers, allowedHost);
   const nextSessionId = browser.sessionId();
   try {
-    const queue = [...rows];
     const lanes = await Promise.allSettled(
-      Array.from({ length: Math.min(pages, rows.length) }, () =>
-        captureQueue(env, build.id, browser, { ...job, queue }),
-      ),
+      Array.from({ length: Math.min(pages, rows.length) }, () => captureQueue(env, build.id, browser, job)),
     );
     const failure = lanes.find((lane) => lane.status === "rejected");
     if (failure?.status === "rejected") throw failure.reason;
@@ -278,18 +288,33 @@ async function captureInBrowser(
     const message = err instanceof Error ? err.message : String(err);
     throw new Error(`${message} (Browser Run: ${closeReason})`, { cause: err });
   } finally {
-    await recordBrowserTime(env, build.id, Date.now() - startedAt);
+    await meter.record();
   }
   await browser.disconnect();
   return nextSessionId;
 }
 
-async function captureQueue(
-  env: Env,
-  buildId: string,
-  browser: Browser,
-  job: { base: string; queue: SnapshotRow[] },
-): Promise<void> {
+/** Records browser time as it goes, so that a step cut off loses at most the story in progress. */
+function browserMeter(env: Env, buildId: string, startedAt: number) {
+  let recordedUntil = startedAt;
+  return {
+    async record(): Promise<void> {
+      const until = Date.now();
+      const ms = until - recordedUntil;
+      recordedUntil = until;
+      if (ms > 0) await recordBrowserTime(env, buildId, ms);
+    },
+  };
+}
+
+interface CaptureJob {
+  base: string;
+  queue: SnapshotRow[];
+  mayTakeMore: () => Promise<boolean>;
+  meter: ReturnType<typeof browserMeter>;
+}
+
+async function captureQueue(env: Env, buildId: string, browser: Browser, job: CaptureJob): Promise<void> {
   let page: Page | null = null;
   let pageViewport = 0;
   const freshPage = async (viewport: number) => {
@@ -298,7 +323,9 @@ async function captureQueue(
     return browserDriver.openCapturePage(browser, viewport);
   };
   try {
-    for (let row = job.queue.shift(); row; row = job.queue.shift()) {
+    while (job.queue.length > 0 && (await job.mayTakeMore())) {
+      const row = job.queue.shift();
+      if (!row) break;
       if (!page || pageViewport !== row.viewport) page = await freshPage(row.viewport);
       const target = {
         url: `${job.base}?id=${encodeURIComponent(row.story_id)}&viewMode=story`,
@@ -310,15 +337,34 @@ async function captureQueue(
         result = await captureRow(page, target, row);
       }
       await storeCapture(env, buildId, row.id, result);
+      await job.meter.record();
     }
   } finally {
     if (page) await browserDriver.closeCapturePage(page).catch(() => {});
   }
 }
 
+/** Story code can block the page's evaluations; the page is then replaced, which ends them. */
+async function captureWithin(page: Page, target: { url: string }): Promise<CaptureResult> {
+  const capture = browserDriver.captureStory(page, target);
+  capture.catch(() => {});
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<CaptureResult>((resolve) => {
+    timer = setTimeout(
+      () => resolve({ ok: false, error: "Timed out capturing the story", retryable: true }),
+      STORY_TIMEOUT_MS,
+    );
+  });
+  try {
+    return await Promise.race([capture, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function captureRow(page: Page, target: { url: string }, row: SnapshotRow): Promise<CaptureResult> {
   try {
-    return await browserDriver.captureStory(page, target);
+    return await captureWithin(page, target);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     throw new Error(`${row.story_id}@${row.viewport}: ${message}`, {
