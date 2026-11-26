@@ -12,27 +12,40 @@ function label(actor: string, op: Op, build: number): string {
   return `${actor}: ${op.type}`;
 }
 
-/** Every way the status of a single build can change, read off the explored state map. */
-export function statusTransitions(): { from: string; to: string; by: string }[] {
-  const model = buildLifecycle({ granularity: "operation" });
-  const seen = new Map<string, { from: string; to: string; by: string }>();
+type Transition = { from: string; to: string; by: string };
+
+function transitionsOf(defaultBranch: boolean): Transition[] {
+  const model = buildLifecycle({ granularity: "operation", defaultBranch });
+  const seen: Transition[] = [];
   const visit = (state: State) => {
     for (const step of model.steps(state)) {
       step.next.builds.forEach((after, i) => {
         const before = state.builds[i];
         if (!before || before.status === after.status) return;
         // The comparison decides what finishing will find; show it on the arrow that finishes.
-        const by = label(step.actor, step.op as Op, i).replace(
-          "Workflow: finish",
-          after.outcome === "none" ? "Workflow: finish" : `Workflow: finish, ${after.outcome}`,
-        );
-        const edge = { from: before.status, to: after.status, by };
-        seen.set(JSON.stringify(edge), edge);
+        const by = label(step.actor, step.op as Op, i)
+          .replace(
+            "Workflow: finish",
+            after.outcome === "none" ? "Workflow: finish" : `Workflow: finish, ${after.outcome}`,
+          )
+          .replace("Workflow: fail", after.gaveUp ? "Workflow: give up" : "Workflow: fail");
+        seen.push({ from: before.status, to: after.status, by });
       });
     }
   };
   for (const state of explore(model).states) visit(state);
-  return [...seen.values()].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  return seen;
+}
+
+/** Every way the status of a single build can change, read off the explored state maps. */
+export function statusTransitions(): Transition[] {
+  const key = (edge: Transition) => JSON.stringify(edge);
+  const branch = new Map(transitionsOf(false).map((edge) => [key(edge), edge]));
+  const onDefault = transitionsOf(true)
+    .filter((edge) => !branch.has(key(edge)))
+    .map((edge) => ({ ...edge, by: `${edge.by} on the default branch` }));
+  const all = new Map([...branch.values(), ...onDefault].map((edge) => [key(edge), edge]));
+  return [...all.values()].sort((a, b) => key(a).localeCompare(key(b)));
 }
 
 function mermaid(): string {

@@ -32,7 +32,13 @@ export interface ReviewRequest {
   counted: Status | null;
 }
 
-/** One build with a single story; `terminating`: a newer finalize is about to stop its workflow. */
+/** `error`: the story did not render, so the build cannot pass. */
+export type Outcome = "same" | "changed" | "new" | "error";
+
+/**
+ * One build with a single story; `terminating`: a newer finalize is about to stop its workflow;
+ * `gaveUp`: the workflow stopped on its own, for example when the day's browser budget ran out.
+ */
 export interface Build {
   status: Status;
   reviewers: ReviewRequest[];
@@ -41,9 +47,10 @@ export interface Build {
   workflow: WorkflowStep;
   terminating: boolean;
   superseded: boolean;
+  gaveUp: boolean;
   baseline: number | null;
   candidate: number | null;
-  outcome: "none" | "same" | "changed" | "new";
+  outcome: "none" | Outcome;
   review: Verdict;
   wasGood: boolean;
 }
@@ -55,14 +62,16 @@ export interface State {
 export type Op =
   | { type: "create"; build: number }
   | { type: "finalize"; build: number; terminate: "none" | "ok" | "fails" }
-  | { type: "plan" | "capture" | "baseline" | "finish" | "fail"; build: number }
-  | { type: "compare"; build: number; outcome: "same" | "changed" | "new" }
+  | { type: "plan" | "baseline" | "finish" | "fail"; build: number }
+  | { type: "capture"; build: number; budget: "left" | "spent" }
+  | { type: "compare"; build: number; outcome: Outcome }
   | { type: "review"; build: number; verdict: Verdict };
 
 /**
  * `statement` interleaves the writes of finalize and of reviews, as D1 allows; `operation` runs each
  * request whole. `retriedSteps`: Workflows may run a step again after its writes were committed.
  * `idempotentSteps: false` and `atomicSettle: false` model the code before those fixes.
+ * `defaultBranch`: the builds are pushes to the default branch, whose changes are accepted when they finish.
  */
 export interface Options {
   builds?: number;
@@ -72,6 +81,7 @@ export interface Options {
   retriedSteps?: boolean;
   idempotentSteps?: boolean;
   atomicSettle?: boolean;
+  defaultBranch?: boolean;
 }
 
 const IN_PROGRESS: Status[] = ["capturing", "comparing"];
@@ -87,6 +97,7 @@ const EMPTY: Build = {
   workflow: "idle",
   terminating: false,
   superseded: false,
+  gaveUp: false,
   baseline: null,
   candidate: null,
   outcome: "none",
@@ -95,6 +106,7 @@ const EMPTY: Build = {
 };
 
 export function settledStatus(build: Pick<Build, "outcome" | "review">): Status {
+  if (build.outcome === "error") return "failed";
   if (build.outcome === "same") return "passed";
   return build.review ?? "pending";
 }
@@ -203,7 +215,7 @@ function finalizeByStatement(state: State, i: number): Step<State>[] {
 
 function compareSteps(state: State, i: number, guarded: boolean): Step<State>[] {
   const b = state.builds[i] as Build;
-  const compare = (outcome: "same" | "changed" | "new", label: string, after: Build) =>
+  const compare = (outcome: Outcome, label: string, after: Build) =>
     step(
       state,
       "Workflow",
@@ -214,7 +226,8 @@ function compareSteps(state: State, i: number, guarded: boolean): Step<State>[] 
       },
     );
   if (guarded && b.status !== "comparing") return [compare("new", "", { ...b, workflow: "fail" })];
-  const outcomes = b.baseline === null ? (["new"] as const) : (["same", "changed"] as const);
+  const outcomes =
+    b.baseline === null ? (["new", "error"] as const) : (["same", "changed", "error"] as const);
   return outcomes.map((outcome) => compare(outcome, `: ${outcome}`, { ...b, outcome, workflow: "finish" }));
 }
 
@@ -223,9 +236,10 @@ interface Rules {
   retried: boolean;
   idempotent: boolean;
   atomicSettle: boolean;
+  defaultBranch: boolean;
 }
 
-type WorkflowOp = "plan" | "capture" | "baseline" | "finish" | "fail";
+type WorkflowOp = "plan" | "baseline" | "finish" | "fail";
 
 /** The step commits `after`; with retries, Workflows may also run it again from where it was. */
 function committed(state: State, i: number, type: WorkflowOp, after: Build, retried: boolean): Step<State>[] {
@@ -253,11 +267,17 @@ function baselineSteps(state: State, i: number, rules: Rules): Step<State>[] {
   return at({ ...b, workflow: "fail" });
 }
 
+function autoAccepted(b: Build, rules: Rules): Build {
+  const changed = b.outcome === "changed" || b.outcome === "new";
+  return rules.defaultBranch && changed ? { ...b, review: "accepted" } : b;
+}
+
 function finishSteps(state: State, i: number, rules: Rules): Step<State>[] {
   const b = state.builds[i] as Build;
   const at = (after: Build) => committed(state, i, "finish", after, false);
   if (!rules.guarded || b.status === "comparing") {
-    const settled = { ...withStatus(b, settledStatus(b)), workflow: "done" as const };
+    const reviewed = autoAccepted(b, rules);
+    const settled = { ...withStatus(reviewed, settledStatus(reviewed)), workflow: "done" as const };
     return committed(state, i, "finish", settled, rules.retried);
   }
   if (rules.idempotent && FINISHED.includes(b.status)) return at({ ...b, workflow: "done" });
@@ -268,16 +288,28 @@ function failedStatus(b: Build, rules: Rules): Status {
   return !rules.idempotent || IN_PROGRESS.includes(b.status) ? "failed" : b.status;
 }
 
+function captureSteps(state: State, i: number): Step<State>[] {
+  const b = state.builds[i] as Build;
+  const capture = (budget: "left" | "spent", label: string, after: Build) =>
+    step(state, "Workflow", `capture build ${i}${label}`, { type: "capture", build: i, budget }, (builds) => {
+      builds[i] = after;
+    });
+  if (b.status !== "capturing") return [capture("left", "", { ...b, workflow: "fail" })];
+  return [
+    capture("left", "", { ...b, workflow: "baseline" }),
+    capture("spent", ": the browser budget is used up", { ...b, workflow: "fail", gaveUp: true }),
+  ];
+}
+
 function workflowSteps(state: State, i: number, rules: Rules): Step<State>[] {
   const b = state.builds[i] as Build;
   const at = (type: WorkflowOp, after: Build) => committed(state, i, type, after, false);
-  const capturing = b.status === "capturing";
 
   switch (b.workflow) {
     case "plan":
       return at("plan", { ...b, workflow: "capture" });
     case "capture":
-      return at("capture", { ...b, workflow: capturing ? "baseline" : "fail" });
+      return captureSteps(state, i);
     case "baseline":
       return baselineSteps(state, i, rules);
     case "baseline-write":
@@ -374,6 +406,7 @@ export function buildLifecycle(options: Options = {}): Model<State> {
     retried: options.retriedSteps ?? true,
     idempotent: options.idempotentSteps ?? true,
     atomicSettle: options.atomicSettle ?? true,
+    defaultBranch: options.defaultBranch ?? false,
   };
   const finalizeSteps = byStatement ? finalizeByStatement : finalizeAtOnce;
   const reviewSteps = byStatement ? reviewStatements(rules.atomicSettle) : reviewerSteps;
@@ -391,7 +424,9 @@ export function buildLifecycle(options: Options = {}): Model<State> {
     },
     invariants: {
       "a build replaced by a newer one stays failed": every((b) => !b.superseded || b.status === "failed"),
-      "only a build replaced by a newer one fails": every((b) => b.status !== "failed" || b.superseded),
+      "a build fails only when it is replaced, its workflow gives up or its story does not render": every(
+        (b) => b.status !== "failed" || b.superseded || b.gaveUp || b.outcome === "error",
+      ),
       "a build never gets more than one workflow": every((b) => b.workflows <= 1),
       "a workflow that is over does not leave its build in progress": every(
         (b) => !["done", "stopped"].includes(b.workflow) || !IN_PROGRESS.includes(b.status),

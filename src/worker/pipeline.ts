@@ -448,8 +448,9 @@ export async function compareBatch(env: Env, buildId: string): Promise<number> {
 
 async function acceptDefaultBranchChanges(env: Env, buildId: string): Promise<void> {
   await env.DB.prepare(
-    `UPDATE snapshots SET review = 'accepted', reviewed_by = 'auto (default branch)', reviewed_at = ?
-     WHERE build_id = ? AND status IN ('changed', 'new') AND review IS NULL`,
+    `UPDATE snapshots SET review = 'accepted', reviewed_by = 'auto (default branch)', reviewed_at = ?1
+     WHERE build_id = ?2 AND status IN ('changed', 'new') AND review IS NULL
+       AND EXISTS (SELECT 1 FROM builds WHERE id = ?2 AND status = 'comparing')`,
   )
     .bind(now(), buildId)
     .run();

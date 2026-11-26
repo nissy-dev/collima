@@ -12,8 +12,9 @@ stateDiagram-v2
   accepted --> pending: Reviewer: undo
   accepted --> rejected: Reviewer: reject
   capturing --> comparing: Workflow: baseline
-  capturing --> failed: CI: finalize a newer build
-  comparing --> failed: CI: finalize a newer build
+  capturing --> failed: CI: finalize a newer build / Workflow: give up
+  comparing --> accepted: Workflow: finish, changed on the default branch / Workflow: finish, new on the default branch
+  comparing --> failed: CI: finalize a newer build / Workflow: finish, error
   comparing --> passed: Workflow: finish, same
   comparing --> pending: Workflow: finish, changed / Workflow: finish, new
   [*] --> uploading: CI: create
@@ -28,7 +29,7 @@ The model behind this picture (`spec/build-lifecycle.ts`) is checked in every or
 the capture workflow and reviewers can act on the builds of a branch. In each reachable state:
 
 - a build replaced by a newer one stays failed
-- only a build replaced by a newer one fails
+- a build fails only when it is replaced, its workflow gives up or its story does not render
 - a build never gets more than one workflow
 - a workflow that is over does not leave its build in progress
 - a baseline is an earlier build that was passed or accepted

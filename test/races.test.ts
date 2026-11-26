@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Env } from "../src/worker/env";
 import { runCapture } from "../src/worker/workflow";
 import { fake, installFakeCapture } from "./fake-capture";
@@ -15,6 +15,7 @@ import {
   type TestEnv,
   upload,
 } from "./helpers";
+import { integrityProblems } from "./integrity";
 
 installFakeCapture();
 
@@ -34,6 +35,9 @@ beforeEach(async () => {
   fake.reset();
   cookie = await login(t);
   token = await createProject(t, cookie);
+});
+afterEach(async () => {
+  expect(await integrityProblems(t.env)).toEqual([]);
 });
 
 const oneStory = (version: string): Files => storybook({ "a--a": {} }, { "version.txt": version });

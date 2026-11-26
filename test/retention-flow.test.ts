@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cleanup } from "../src/worker/retention";
 import { fake, installFakeCapture } from "./fake-capture";
 import {
@@ -17,6 +17,7 @@ import {
   type TestEnv,
   upload,
 } from "./helpers";
+import { integrityProblems } from "./integrity";
 
 installFakeCapture();
 
@@ -39,6 +40,9 @@ beforeEach(async () => {
   cookie = await login(t);
   token = await createProject(t, cookie);
   fake.renders.set("a--a", WHITE);
+});
+afterEach(async () => {
+  expect(await integrityProblems(t.env)).toEqual([]);
 });
 
 const iframeOf = async (buildId: string) =>

@@ -6,6 +6,11 @@ describe("build lifecycle", () => {
   const worlds: [string, Options, number][] = [
     ["2 builds, 2 reviewers and retried steps", { builds: 2, reviewers: 2 }, 10_000],
     ["3 builds and 1 reviewer", { builds: 3, reviewers: 1, retriedSteps: false }, 50_000],
+    [
+      "2 pushes to the default branch and 2 reviewers",
+      { builds: 2, reviewers: 2, defaultBranch: true },
+      10_000,
+    ],
   ];
 
   it.each(worlds)("keeps every invariant in every interleaving of %s", (_name, options, trivialSize) => {
@@ -49,7 +54,9 @@ describe("build lifecycle", () => {
 
   it("catches a retried step failing a build when steps are not idempotent", () => {
     const { violation } = explore(buildLifecycle({ idempotentSteps: false }));
-    expect(violation?.invariant).toBe("only a build replaced by a newer one fails");
+    expect(violation?.invariant).toBe(
+      "a build fails only when it is replaced, its workflow gives up or its story does not render",
+    );
     expect(violation?.trace.map((s) => `${s.actor}: ${s.action}`)).toMatchInlineSnapshot(`
       [
         "CI: create build 0",

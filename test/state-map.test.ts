@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Build, buildLifecycle, type Op, type State } from "../spec/build-lifecycle";
 import { coveringTraces, explore, type Step } from "../spec/checker";
 import type { BuildRow, SnapshotRow } from "../src/worker/env";
+import { limits, recordBrowserTime } from "../src/worker/limits";
 import {
   captureBatch,
   chooseBaseline,
@@ -22,6 +23,7 @@ import {
   storybook,
   type TestEnv,
 } from "./helpers";
+import { integrityProblems } from "./integrity";
 
 installFakeCapture();
 
@@ -29,9 +31,7 @@ const SAME = await solid(20, 20, [255, 255, 255]);
 const CHANGED = await solid(20, 20, [255, 0, 0]);
 const realWorkerReplayTimeoutMs = 300_000;
 
-const model = buildLifecycle({ granularity: "operation", retriedSteps: false });
-const exploration = explore(model);
-const traces = coveringTraces(model, exploration);
+const RENDER_ERROR = { error: "The story threw while rendering" };
 
 let t: TestEnv;
 beforeAll(async () => {
@@ -47,6 +47,7 @@ class Replay {
     private token: string,
     private cookie: string,
     private trace: Step<State>[],
+    private branch: string,
   ) {}
 
   private compareOutcome(index: number): string {
@@ -54,6 +55,22 @@ class Replay {
       .map((s) => s.op as Op | undefined)
       .find((op) => op?.type === "compare" && op.build === index);
     return compare?.type === "compare" ? compare.outcome : "same";
+  }
+
+  private render(index: number) {
+    const outcome = this.compareOutcome(index);
+    if (outcome === "error") return RENDER_ERROR;
+    return outcome === "changed" ? CHANGED : SAME;
+  }
+
+  private async capture(op: Extract<Op, { type: "capture" }>): Promise<void> {
+    fake.renders.set("a--a", this.render(op.build));
+    const budget = limits(t.env).browserMinutesPerDay * 60_000;
+    if (op.budget === "spent") await recordBrowserTime(t.env, this.ids[op.build] as string, budget);
+    await this.runStepRecordingFailure(op.build, (build) =>
+      captureBatch(t.env, build, { index: 0, count: 1 }, null),
+    );
+    await t.env.DB.prepare("DELETE FROM usage").run();
   }
 
   private async runStepRecordingFailure(index: number, run: (id: string) => Promise<unknown>): Promise<void> {
@@ -74,7 +91,7 @@ class Replay {
           method: "POST",
           token: this.token,
           body: {
-            branch: "feature",
+            branch: this.branch,
             commit: "0123456789abcdef0123456789abcdef01234567",
             files: files.map(({ path, hash, size }) => ({ path, hash, size })),
           },
@@ -99,15 +116,13 @@ class Replay {
         });
         const res = await call(t, `/api/ci/builds/${id}/finalize`, { method: "POST", token: this.token });
         expect(res.status).toBe(200);
+        for (const stopped of t.terminatedWorkflows) this.failures.delete(this.ids.indexOf(stopped));
         return;
       }
       case "plan":
         return this.runStepRecordingFailure(op.build, (build) => planSnapshots(t.env, build));
       case "capture":
-        fake.renders.set("a--a", this.compareOutcome(op.build) === "changed" ? CHANGED : SAME);
-        return this.runStepRecordingFailure(op.build, (build) =>
-          captureBatch(t.env, build, { index: 0, count: 1 }, null),
-        );
+        return this.capture(op);
       case "baseline":
         return this.runStepRecordingFailure(op.build, (build) => chooseBaseline(t.env, build));
       case "compare":
@@ -178,7 +193,14 @@ function predicted(state: State): Json[] {
     }));
 }
 
-describe("the state map of builds matches the real system", () => {
+describe.each([
+  ["a branch", "feature", false],
+  ["the default branch", "main", true],
+])("the state map of builds on %s matches the real system", (_name, branch, defaultBranch) => {
+  const model = buildLifecycle({ granularity: "operation", retriedSteps: false, defaultBranch });
+  const exploration = explore(model);
+  const traces = coveringTraces(model, exploration);
+
   it("has something to replay", () => {
     expect(exploration.violation).toBeNull();
     expect(exploration.edges.length).toBeGreaterThan(100);
@@ -192,14 +214,14 @@ describe("the state map of builds matches the real system", () => {
         await t.reset();
         fake.reset();
         const cookie = await login(t);
-        const replay = new Replay(await createProject(t, cookie), cookie, trace);
+        const replay = new Replay(await createProject(t, cookie), cookie, trace, branch);
         const done: string[] = [];
         for (const step of trace) {
           await replay.apply(step.op as Op);
           done.push(`${step.actor}: ${step.action}`);
-          expect(await replay.observe(), `trace ${n} after\n  ${done.join("\n  ")}`).toEqual(
-            predicted(step.next),
-          );
+          const after = `trace ${n} after\n  ${done.join("\n  ")}`;
+          expect(await replay.observe(), after).toEqual(predicted(step.next));
+          expect(await integrityProblems(t.env), after).toEqual([]);
         }
       }
     },
