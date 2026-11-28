@@ -343,8 +343,8 @@ const COMMANDS = {
 async function waitForResult(call, build, exitZeroOnChanges) {
   const started = Date.now();
   let last = "";
-  for (;;) {
-    await new Promise((r) => setTimeout(r, 3000));
+  for (let polls = 0; ; polls++) {
+    if (polls > 0) await new Promise((r) => setTimeout(r, 3000));
     const state = await call("GET", `/builds/${build.id}`);
     if (state.status !== last) console.log(`Status: ${state.status}`);
     last = state.status;
