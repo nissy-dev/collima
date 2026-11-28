@@ -37,7 +37,8 @@ export type Outcome = "same" | "changed" | "new" | "error";
 
 /**
  * One build with a single story; `terminating`: a newer finalize is about to stop its workflow;
- * `gaveUp`: the workflow stopped on its own, for example when the day's browser budget ran out.
+ * `gaveUp`: the workflow stopped on its own, for example when the day's browser budget ran out;
+ * `browserUsed`: a capture step opened a browser for it.
  */
 export interface Build {
   status: Status;
@@ -48,6 +49,7 @@ export interface Build {
   terminating: boolean;
   superseded: boolean;
   gaveUp: boolean;
+  browserUsed: boolean;
   baseline: number | null;
   candidate: number | null;
   outcome: "none" | Outcome;
@@ -72,6 +74,7 @@ export type Op =
  * request whole. `retriedSteps`: Workflows may run a step again after its writes were committed.
  * `idempotentSteps: false` and `atomicSettle: false` model the code before those fixes.
  * `defaultBranch`: the builds are pushes to the default branch, whose changes are accepted when they finish.
+ * `images`: the project uploads screenshots taken in CI, which the capture step stores without a browser.
  */
 export interface Options {
   builds?: number;
@@ -82,6 +85,7 @@ export interface Options {
   idempotentSteps?: boolean;
   atomicSettle?: boolean;
   defaultBranch?: boolean;
+  images?: boolean;
 }
 
 const IN_PROGRESS: Status[] = ["capturing", "comparing"];
@@ -98,6 +102,7 @@ const EMPTY: Build = {
   terminating: false,
   superseded: false,
   gaveUp: false,
+  browserUsed: false,
   baseline: null,
   candidate: null,
   outcome: "none",
@@ -213,7 +218,13 @@ function finalizeByStatement(state: State, i: number): Step<State>[] {
   ];
 }
 
-function compareSteps(state: State, i: number, guarded: boolean): Step<State>[] {
+/** An uploaded image was checked when CI sent it, and finalize waits for all of them, so none fails to render. */
+function outcomesOf(b: Build, images: boolean): readonly Outcome[] {
+  const outcomes: Outcome[] = b.baseline === null ? ["new", "error"] : ["same", "changed", "error"];
+  return images ? outcomes.filter((outcome) => outcome !== "error") : outcomes;
+}
+
+function compareSteps(state: State, i: number, rules: Rules): Step<State>[] {
   const b = state.builds[i] as Build;
   const compare = (outcome: Outcome, label: string, after: Build) =>
     step(
@@ -225,10 +236,10 @@ function compareSteps(state: State, i: number, guarded: boolean): Step<State>[] 
         builds[i] = after;
       },
     );
-  if (guarded && b.status !== "comparing") return [compare("new", "", { ...b, workflow: "fail" })];
-  const outcomes =
-    b.baseline === null ? (["new", "error"] as const) : (["same", "changed", "error"] as const);
-  return outcomes.map((outcome) => compare(outcome, `: ${outcome}`, { ...b, outcome, workflow: "finish" }));
+  if (rules.guarded && b.status !== "comparing") return [compare("new", "", { ...b, workflow: "fail" })];
+  return outcomesOf(b, rules.images).map((outcome) =>
+    compare(outcome, `: ${outcome}`, { ...b, outcome, workflow: "finish" }),
+  );
 }
 
 interface Rules {
@@ -237,6 +248,7 @@ interface Rules {
   idempotent: boolean;
   atomicSettle: boolean;
   defaultBranch: boolean;
+  images: boolean;
 }
 
 type WorkflowOp = "plan" | "baseline" | "finish" | "fail";
@@ -288,16 +300,19 @@ function failedStatus(b: Build, rules: Rules): Status {
   return !rules.idempotent || IN_PROGRESS.includes(b.status) ? "failed" : b.status;
 }
 
-function captureSteps(state: State, i: number): Step<State>[] {
+function captureSteps(state: State, i: number, images: boolean): Step<State>[] {
   const b = state.builds[i] as Build;
+  const verb = images ? "store the uploaded images of" : "capture";
   const capture = (budget: "left" | "spent", label: string, after: Build) =>
-    step(state, "Workflow", `capture build ${i}${label}`, { type: "capture", build: i, budget }, (builds) => {
+    step(state, "Workflow", `${verb} build ${i}${label}`, { type: "capture", build: i, budget }, (builds) => {
       builds[i] = after;
     });
   if (b.status !== "capturing") return [capture("left", "", { ...b, workflow: "fail" })];
+  if (images) return [capture("left", "", { ...b, workflow: "baseline" })];
+  const captured = { ...b, browserUsed: true };
   return [
-    capture("left", "", { ...b, workflow: "baseline" }),
-    capture("spent", ": the browser budget is used up", { ...b, workflow: "fail", gaveUp: true }),
+    capture("left", "", { ...captured, workflow: "baseline" }),
+    capture("spent", ": the browser budget is used up", { ...captured, workflow: "fail", gaveUp: true }),
   ];
 }
 
@@ -309,7 +324,7 @@ function workflowSteps(state: State, i: number, rules: Rules): Step<State>[] {
     case "plan":
       return at("plan", { ...b, workflow: "capture" });
     case "capture":
-      return captureSteps(state, i);
+      return captureSteps(state, i, rules.images);
     case "baseline":
       return baselineSteps(state, i, rules);
     case "baseline-write":
@@ -325,7 +340,7 @@ function workflowSteps(state: State, i: number, rules: Rules): Step<State>[] {
         }),
       ];
     case "compare":
-      return compareSteps(state, i, rules.guarded);
+      return compareSteps(state, i, rules);
     case "finish":
       return finishSteps(state, i, rules);
     case "fail":
@@ -407,6 +422,7 @@ export function buildLifecycle(options: Options = {}): Model<State> {
     idempotent: options.idempotentSteps ?? true,
     atomicSettle: options.atomicSettle ?? true,
     defaultBranch: options.defaultBranch ?? false,
+    images: options.images ?? false,
   };
   const finalizeSteps = byStatement ? finalizeByStatement : finalizeAtOnce;
   const reviewSteps = byStatement ? reviewStatements(rules.atomicSettle) : reviewerSteps;
@@ -428,6 +444,9 @@ export function buildLifecycle(options: Options = {}): Model<State> {
         (b) => b.status !== "failed" || b.superseded || b.gaveUp || b.outcome === "error",
       ),
       "a build never gets more than one workflow": every((b) => b.workflows <= 1),
+      "a build of a project that uploads images never opens a browser": every(
+        (b) => !rules.images || !b.browserUsed,
+      ),
       "a workflow that is over does not leave its build in progress": every(
         (b) => !["done", "stopped"].includes(b.workflow) || !IN_PROGRESS.includes(b.status),
       ),

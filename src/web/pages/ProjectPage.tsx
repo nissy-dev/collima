@@ -61,7 +61,7 @@ function ProjectHead({
         }
         actions={
           <>
-            {hasBuilds && (
+            {hasBuilds && project.capture === "storybook" && (
               <ButtonLink href={storybookPath(project.id, readOnly)} target="_blank" rel="noreferrer">
                 Open latest Storybook
               </ButtonLink>
@@ -70,7 +70,9 @@ function ProjectHead({
           </>
         }
       />
-      {!readOnly && token && <SetupSnippet token={token} origin={location.origin} />}
+      {!readOnly && token && (
+        <SetupSnippet token={token} origin={location.origin} capture={project.capture} />
+      )}
       {tokenError && <ErrorNote>{tokenError}</ErrorNote>}
     </>
   );
@@ -188,9 +190,7 @@ function useLaterPages(
 
 function EmptyBuilds({ filtered }: { filtered: boolean }) {
   if (filtered) return <Lede>No build matches this search.</Lede>;
-  return (
-    <Lede>No builds yet. Builds appear here when your CI uploads a Storybook with this project's token.</Lede>
-  );
+  return <Lede>No builds yet. Builds appear here when your CI uploads with this project's token.</Lede>;
 }
 
 function SearchFailed({ message, onClear }: { message: string; onClear: (() => void) | null }) {

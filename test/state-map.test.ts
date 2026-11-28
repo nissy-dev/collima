@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Build, buildLifecycle, type Op, type State } from "../spec/build-lifecycle";
 import { coveringTraces, explore, type Step } from "../spec/checker";
 import type { BuildRow, SnapshotRow } from "../src/worker/env";
+import { planImages, storeImagesBatch } from "../src/worker/images";
 import { limits, recordBrowserTime } from "../src/worker/limits";
 import {
   captureBatch,
@@ -48,6 +49,7 @@ class Replay {
     private cookie: string,
     private trace: Step<State>[],
     private branch: string,
+    private images: boolean,
   ) {}
 
   private compareOutcome(index: number): string {
@@ -64,6 +66,11 @@ class Replay {
   }
 
   private async capture(op: Extract<Op, { type: "capture" }>): Promise<void> {
+    if (this.images) {
+      await this.runStepRecordingFailure(op.build, (build) => storeImagesBatch(t.env, build));
+      expect(fake.browsers, "an images build opened a browser").toBe(0);
+      return;
+    }
     fake.renders.set("a--a", this.render(op.build));
     const budget = limits(t.env).browserMinutesPerDay * 60_000;
     if (op.budget === "spent") await recordBrowserTime(t.env, this.ids[op.build] as string, budget);
@@ -81,20 +88,26 @@ class Replay {
     }
   }
 
+  private async declaration(index: number) {
+    if (this.images) {
+      const png = this.render(index) as Uint8Array;
+      const [file] = await describeFiles({ a: png });
+      return { files: [file!], body: { images: [{ name: "a", hash: file!.hash, size: file!.size }] } };
+    }
+    const distinctPerBuild = { v: String(index) };
+    const files = await describeFiles(storybook({ "a--a": {} }, distinctPerBuild));
+    return { files, body: { files: files.map(({ path, hash, size }) => ({ path, hash, size })) } };
+  }
+
   async apply(op: Op): Promise<void> {
     const id = this.ids[op.build] as string;
     switch (op.type) {
       case "create": {
-        const distinctPerBuild = { v: String(op.build) };
-        const files = await describeFiles(storybook({ "a--a": {} }, distinctPerBuild));
+        const { files, body } = await this.declaration(op.build);
         const res = await call(t, "/api/ci/builds", {
           method: "POST",
           token: this.token,
-          body: {
-            branch: this.branch,
-            commit: "0123456789abcdef0123456789abcdef01234567",
-            files: files.map(({ path, hash, size }) => ({ path, hash, size })),
-          },
+          body: { branch: this.branch, commit: "0123456789abcdef0123456789abcdef01234567", ...body },
         });
         const created = (await res.json()) as { id: string; missing: string[] };
         for (const file of files.filter((f) => created.missing.includes(f.hash))) {
@@ -120,7 +133,9 @@ class Replay {
         return;
       }
       case "plan":
-        return this.runStepRecordingFailure(op.build, (build) => planSnapshots(t.env, build));
+        return this.runStepRecordingFailure(op.build, (build) =>
+          this.images ? planImages(t.env, build) : planSnapshots(t.env, build),
+        );
       case "capture":
         return this.capture(op);
       case "baseline":
@@ -194,10 +209,11 @@ function predicted(state: State): Json[] {
 }
 
 describe.each([
-  ["a branch", "feature", false],
-  ["the default branch", "main", true],
-])("the state map of builds on %s matches the real system", (_name, branch, defaultBranch) => {
-  const model = buildLifecycle({ granularity: "operation", retriedSteps: false, defaultBranch });
+  ["a branch", "feature", false, false],
+  ["the default branch", "main", true, false],
+  ["a branch of a project that uploads images", "feature", false, true],
+])("the state map of builds on %s matches the real system", (_name, branch, defaultBranch, images) => {
+  const model = buildLifecycle({ granularity: "operation", retriedSteps: false, defaultBranch, images });
   const exploration = explore(model);
   const traces = coveringTraces(model, exploration);
 
@@ -214,7 +230,14 @@ describe.each([
         await t.reset();
         fake.reset();
         const cookie = await login(t);
-        const replay = new Replay(await createProject(t, cookie), cookie, trace, branch);
+        const capture = images ? "images" : "storybook";
+        const replay = new Replay(
+          await createProject(t, cookie, "demo", { capture }),
+          cookie,
+          trace,
+          branch,
+          images,
+        );
         const done: string[] = [];
         for (const step of trace) {
           await replay.apply(step.op as Op);

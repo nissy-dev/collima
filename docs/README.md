@@ -30,6 +30,8 @@ new record and set the old one's status to `Superseded by NNNN`.
 - [0007. Accept default-branch builds by branch, like other services](design/0007-auto-accept-default-branch.md)
 - [0008. Bound what CI can store in a day](design/0008-daily-upload-limits.md)
 - [0009. Keep capture steps within their timeout](design/0009-capture-steps-within-their-timeout.md)
+- [0010. Review screenshots taken in CI](design/0010-screenshots-from-ci.md)
+- [0011. Publish several demo projects, including screenshots from Vitest](design/0011-several-demo-projects.md)
 
 ## ADRs
 
@@ -49,3 +51,5 @@ new record and set the old one's status to `Superseded by NNNN`.
 - [0014. Search builds on the server and snapshots in the browser](adr/0014-search-builds-on-server-snapshots-in-browser.md)
 - [0015. Trust the upload token and accept default-branch builds by branch](adr/0015-auto-accept-default-branch-by-branch.md)
 - [0016. Serve uploaded Storybooks sandboxed behind short-lived links](adr/0016-short-lived-storybook-links.md)
+- [0017. Take screenshots from CI through the same routes, files and workflow](adr/0017-screenshots-from-ci-through-the-same-pipeline.md)
+- [0018. Isolate several public demo projects, scoped by configuration](adr/0018-several-isolated-demo-projects.md)

@@ -139,9 +139,9 @@ describe("build list", () => {
       { number: 2, project: "other", branch: "login" },
     ]);
     t.env.DEMO_PROJECT_ID = "other";
-    const page = await (await call(t, "/api/demo?q=login")).json<Json>();
+    const page = await (await call(t, "/api/demo/projects/other?q=login")).json<Json>();
     expect(page.builds.map((b: Json) => b.id)).toEqual(["other-2"]);
     expect(page.next).toBeNull();
-    expect((await call(t, "/api/demo?status=bogus")).status).toBe(400);
+    expect((await call(t, "/api/demo/projects/other?status=bogus")).status).toBe(400);
   });
 });

@@ -15,7 +15,9 @@ and the categories of the [OWASP Top 10:2025](https://owasp.org/Top10/2025/) and
 Collima is a visual regression testing service that each team deploys in its own Cloudflare account
 (Workers, D1, R2, Workflows, Browser Run). CI uploads a built Storybook with a project's upload
 token; a Workflow opens each story in a headless browser, stores screenshots and diffs, and settles
-the build; signed-in people review the diffs, and the result is reported to GitHub. Agents read
+the build. A project created for screenshots from CI instead uploads PNG files its own tests took,
+which the Workflow stores and compares without a browser (design 0010). Signed-in people review the
+diffs, and the result is reported to GitHub. Agents read
 results over MCP with a read-only token. The uploaded Storybook is code written by anyone who can
 open a pull request, and it runs on the service's own hostname and in the service's browser.
 
@@ -37,13 +39,14 @@ open a pull request, and it runs on the service's own hostname and in the servic
 | --------------------------------- | ----------------------------------------------------------- | -------------------------------------------- | ----------------------------------------------- |
 | `/auth/*`, `POST /api/auth/*`     | GitHub OAuth, the dev sign-in, sign-out                     | anyone → session                             | Sessions                                        |
 | `/api/*` with a cookie            | Projects, builds, reviews, tokens (`spec/features.ts`)      | session → every project of the deployment    | Tokens, verdicts, baselines, Storybooks         |
-| `/api/ci/*` with an upload token  | Declare, upload and finalize a build                        | upload token → its own project               | Baselines, budget                               |
+| `/api/ci/*` with an upload token  | Declare, upload and finalize a Storybook or PNG screenshots | upload token → its own project               | Baselines, budget                               |
 | `POST /mcp` with an MCP token     | Read builds and screenshots                                 | MCP token → read-only results                | Storybooks and screenshots                      |
-| `/api/demo/*`                     | The public read-only demo project                           | anyone → the demo project only               | Demo builds                                     |
+| `/api/demo/*`                     | The public read-only demo projects                          | anyone → the listed demo projects only       | Demo builds                                     |
 | `/_sb/:build/:sig/*`              | Storybook for people, expiring HMAC link                    | link holder → one build's files              | Storybooks; the app origin if the sandbox fails |
 | `/_capture/:build/:sig/*`         | Storybook for the capture browser, valid during one capture | link holder → one capturing build            | Storybooks                                      |
 | Story code in the capture browser | Uploaded JavaScript run by Browser Run                      | untrusted code → the service's browser       | Budget, other builds, the network               |
-| MCP responses read by an agent    | Story names, titles and images written by CI                | uploaded data → an agent's instructions      | Whatever that agent may do                      |
+| MCP responses read by an agent    | Story and image names, titles and images written by CI      | uploaded data → an agent's instructions      | Whatever that agent may do                      |
+| PNG files decoded by the Worker   | Screenshots CI uploads to a project of screenshots from CI  | untrusted bytes → the Worker's memory, CPU   | Budget                                          |
 | The GitHub API                    | Commit statuses and pull request comments                   | collima → GitHub with `GITHUB_TOKEN`         | Verdicts                                        |
 | Dependencies and CI               | npm packages, GitHub Actions, the deploy workflow           | supply chain → the Worker's code and secrets | Everything                                      |
 
@@ -64,6 +67,7 @@ open a pull request, and it runs on the service's own hostname and in the servic
 | T11 | Races or failures leave a build, a baseline or a verdict wrong                  | remote_auth, concurrency          | Finalize, Workflow, review, retention | Verdicts, baselines          | medium   | low        | mitigated           | Guarded writes; `spec/build-lifecycle.ts`, `test/state-map.test.ts`, `test/integrity.ts`                                                                                                     | A06, A10        |
 | T12 | A compromised dependency or Action reaches the secrets                          | supply_chain                      | npm, GitHub Actions                   | Everything                   | critical | low        | partially_mitigated | Exact versions at least 7 days old, SHA-pinned Actions, zizmor, `pnpm audit`                                                                                                                 | A03, A08        |
 | T13 | Errors or logs reveal tokens, sessions or internals                             | remote_unauth                     | Error responses, Worker logs          | Tokens, secrets              | high     | low        | mitigated           | No token logged or returned after creation                                                                                                                                                   | A09, A10        |
+| T14 | A crafted PNG from CI exhausts the Worker or multiplies what a build stores     | remote_auth (CI)                  | `/api/ci/*`, store and compare steps  | Budget                       | medium   | low        | partially_mitigated | Header and `MAX_IMAGE_MB` checked at upload, inflating bounded by the header, `MAX_PNG_PIXELS`, stored bytes counted once per name against `MAX_BUILD_MB` at finalize (design 0010)          | API4, API6      |
 
 ## Deprioritized
 
@@ -77,6 +81,11 @@ open a pull request, and it runs on the service's own hostname and in the servic
 | What the reviewed Storybook shows to a person       | It is the project's own code, sandboxed (T2)                                                                                                       |
 
 ## Open questions
+
+- T14: an image within `MAX_PNG_PIXELS` (3840 x 10000) decodes to about 150 MB of RGBA, above a
+  Worker's 128 MB, so comparing two of them can run out of memory. The compare step then fails after
+  its retries and the build fails; nothing else is spent. A Storybook story can render that size too.
+  Whether a lower pixel limit or a streamed diff is worth it has not been decided.
 
 - Behind Cloudflare Access, whether `/_capture/` is excluded from Access as ADR 0016 says has not
   been checked on a real deployment.

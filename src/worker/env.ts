@@ -16,6 +16,7 @@ export interface Env {
   BROWSER_MINUTES_PER_DAY?: string;
   MAX_SNAPSHOTS_PER_BUILD?: string;
   MAX_BUILD_MB?: string;
+  MAX_IMAGE_MB?: string;
   UPLOAD_MB_PER_DAY?: string;
   MAX_BUILDS_PER_DAY?: string;
   RETENTION_DAYS?: string;
@@ -51,12 +52,18 @@ export type BuildStatus = (typeof BUILD_STATUSES)[number];
 
 export type SnapshotStatus = "queued" | "captured" | "unchanged" | "changed" | "new" | "removed" | "error";
 
+/** `storybook`: collima captures an uploaded Storybook; `images`: CI uploads the screenshots. */
+export const CAPTURE_KINDS = ["storybook", "images"] as const;
+
+export type CaptureKind = (typeof CAPTURE_KINDS)[number];
+
 export interface ProjectRow {
   id: string;
   name: string;
   repo: string | null;
   default_branch: string;
   token_hash: string;
+  capture: CaptureKind;
   created_at: number;
 }
 

@@ -14,10 +14,11 @@ import {
 
 describe("resource paths", () => {
   it("keeps public demo reads on the isolated API", () => {
-    expect(projectPath("demo", true)).toBe("/api/demo");
+    expect(projectPath("collima-vitest", true)).toBe("/api/demo/projects/collima-vitest");
+    expect(projectPath("collima", true, { q: "main" })).toBe("/api/demo/projects/collima?q=main");
     expect(buildPath("b1", true)).toBe("/api/demo/builds/b1");
     expect(imagePath("b1", 3, "diff", true)).toBe("/api/demo/img/b1/3/diff");
-    expect(storybookPath("demo", true)).toBe("/api/demo/storybook");
+    expect(storybookPath("collima", true)).toBe("/api/demo/projects/collima/storybook");
   });
 
   it("preserves the signed-in API paths", () => {

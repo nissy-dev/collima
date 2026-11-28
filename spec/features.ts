@@ -40,31 +40,37 @@ export const FEATURES: Feature[] = [
     access: "public",
   },
   {
-    what: "Search the builds of the public demo project, one page at a time",
+    what: "List the public demo projects",
     who: "Anyone",
     route: "GET /api/demo",
     access: "public",
   },
   {
-    what: "See a build and its snapshots in the public demo project",
+    what: "Search the builds of a public demo project, one page at a time",
+    who: "Anyone",
+    route: "GET /api/demo/projects/:id",
+    access: "public",
+  },
+  {
+    what: "See a build and its snapshots in a public demo project",
     who: "Anyone",
     route: "GET /api/demo/builds/:id",
     access: "public",
   },
   {
-    what: "Look at a screenshot or diff from the public demo project",
+    what: "Look at a screenshot or diff from a public demo project",
     who: "Anyone",
     route: "GET /api/demo/img/:buildId/:snapshotId/:kind",
     access: "public",
   },
   {
-    what: "Open the latest Storybook of the public demo project",
+    what: "Open the latest Storybook of a public demo project",
     who: "Anyone",
-    route: "GET /api/demo/storybook",
+    route: "GET /api/demo/projects/:id/storybook",
     access: "public",
   },
   {
-    what: "Open the Storybook of a build of the public demo project",
+    what: "Open the Storybook of a build of a public demo project",
     who: "Anyone",
     route: "GET /api/demo/builds/:id/storybook",
     access: "public",
@@ -94,9 +100,13 @@ export const FEATURES: Feature[] = [
     access: "public",
   },
 
-  ci("Declare the files of a Storybook build", "POST /api/ci/builds", "create"),
-  ci("Upload one file of the build", "PUT /api/ci/builds/:id/files/:hash"),
-  ci("Start capturing the build", "POST /api/ci/builds/:id/finalize", "finalize"),
+  ci(
+    "Declare the files of a Storybook build, or the screenshots of a build taken in CI",
+    "POST /api/ci/builds",
+    "create",
+  ),
+  ci("Upload one file or screenshot of the build", "PUT /api/ci/builds/:id/files/:hash"),
+  ci("Start capturing or storing the build", "POST /api/ci/builds/:id/finalize", "finalize"),
   ci("Wait for the result of the build", "GET /api/ci/builds/:id"),
 
   {
@@ -114,7 +124,10 @@ export const FEATURES: Feature[] = [
 
   reviewer("Look at a screenshot or a diff", "GET /img/:buildId/:snapshotId/:kind"),
   reviewer("List the projects", "GET /api/projects"),
-  reviewer("Create a project and its upload token", "POST /api/projects"),
+  reviewer(
+    "Create a project and its upload token, choosing for good where its screenshots come from",
+    "POST /api/projects",
+  ),
   reviewer("Replace the upload token of a project", "POST /api/projects/:id/token"),
   reviewer("Search the builds of a project, one page at a time", "GET /api/projects/:id"),
   reviewer("Open the latest Storybook of a branch", "GET /api/projects/:id/storybook"),

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { cloudflareClient } from "../e2e/cloudflare.mjs";
@@ -13,12 +13,24 @@ export const DEMO_NAMES = {
   worker: "collima-demo",
   database: "collima-demo",
   bucket: "collima-demo",
-  project: "collima",
   workflow: "collima-demo-capture",
 };
 
+/** Listed in DEMO_PROJECT_ID in this order, which is the order the demo shows them in. */
+export const DEMO_PROJECTS = {
+  storybook: { id: "collima", capture: "storybook" },
+  vitest: { id: "collima-vitest", capture: "images" },
+};
+
+const SCREENSHOT_DIR = "demo-screenshots";
+
 export function validDemoToken(token) {
   return /^vrt_[0-9a-f]{48}$/.test(token);
+}
+
+/** The Vitest project's token lives only for one deploy: only its hash is stored, and the next run replaces it. */
+export function newUploadToken() {
+  return `vrt_${randomBytes(24).toString("hex")}`;
 }
 
 export function demoConfig(built, databaseId) {
@@ -44,21 +56,25 @@ export function demoConfig(built, databaseId) {
     vars: {
       ...built.vars,
       PUBLIC_URL: "",
-      DEMO_PROJECT_ID: DEMO_NAMES.project,
+      DEMO_PROJECT_ID: Object.values(DEMO_PROJECTS)
+        .map((project) => project.id)
+        .join(","),
       ...Object.fromEntries(SIGN_IN_VARS.map((key) => [key, ""])),
     },
   };
 }
 
-export function demoProjectSeed(tokenHash, createdAt) {
+export function demoProjectSeed(project, tokenHash, createdAt) {
   return {
-    sql: `INSERT INTO projects (id, name, repo, default_branch, token_hash, created_at)
-      VALUES (?, ?, ?, ?, ?, ?)
+    sql: `INSERT INTO projects (id, name, repo, default_branch, token_hash, capture, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET name = excluded.name, repo = excluded.repo,
         default_branch = excluded.default_branch, token_hash = excluded.token_hash`,
-    params: [DEMO_NAMES.project, DEMO_NAMES.project, "nissy-dev/collima", "main", tokenHash, createdAt],
+    params: [project.id, project.id, "nissy-dev/collima", "main", tokenHash, project.capture, createdAt],
   };
 }
+
+const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 
 function required(env, name) {
   if (!env[name]) throw new Error(`${name} is not set`);
@@ -122,10 +138,23 @@ export async function deployDemo(env = process.env) {
     "--config",
     DEMO_CONFIG,
   ]);
-  const seed = demoProjectSeed(createHash("sha256").update(token).digest("hex"), Date.now());
-  await cf.query(databaseId, seed.sql, seed.params);
+  const vitestToken = newUploadToken();
+  for (const [project, projectToken] of [
+    [DEMO_PROJECTS.storybook, token],
+    [DEMO_PROJECTS.vitest, vitestToken],
+  ]) {
+    const seed = demoProjectSeed(project, sha256(projectToken), Date.now());
+    await cf.query(databaseId, seed.sql, seed.params);
+  }
   const deployOutput = await run("pnpm", ["exec", "wrangler", "deploy", "--config", DEMO_CONFIG]);
   const url = deployedUrl(deployOutput);
+  await uploadStorybooks(url, token);
+  await uploadVitestScreenshots(url, vitestToken);
+  console.log(`Demo deployed to ${url}`);
+  return url;
+}
+
+async function uploadStorybooks(url, token) {
   const upload = (branch) =>
     run(
       "node",
@@ -144,8 +173,21 @@ export async function deployDemo(env = process.env) {
   await upload("main");
   await run("pnpm", ["build-storybook"], { env: { VITE_DEMO_DIFF: "true" } });
   await upload("demo-diff");
-  console.log(`Demo deployed to ${url}`);
-  return url;
+}
+
+async function uploadVitestScreenshots(url, token) {
+  const uploadImages = async (branch) => {
+    await run("pnpm", ["demo:screenshots"], { env: { VITE_DEMO_DIFF: String(branch === "demo-diff") } });
+    await run(
+      "node",
+      ["cli/vrt.mjs", "upload-images", SCREENSHOT_DIR, "--branch", branch, "--exit-zero-on-changes"],
+      {
+        env: { VRT_URL: url, VRT_TOKEN: token },
+      },
+    );
+  };
+  await uploadImages("main");
+  await uploadImages("demo-diff");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

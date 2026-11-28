@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodePng, encodePng, MAX_PNG_PIXELS, writePng } from "../src/worker/png";
+import { decodePng, encodePng, inspectPng, MAX_PNG_PIXELS, writePng } from "../src/worker/png";
 import { sha256Hex } from "../src/worker/util";
 import screenshotUrl from "./fixtures/chrome-screenshot.png?inline";
 
@@ -58,6 +58,20 @@ describe("PNG", () => {
       new Uint8Array(0),
     );
     await expect(decodePng(huge)).rejects.toThrow("Unsupported PNG size");
+  });
+
+  it("stops inflating at the size the header allows, so a deflate bomb cannot exhaust memory", async () => {
+    const bomb = await writePng({ width: 1, height: 1, colorType: 0 }, new Uint8Array(64 * 1024 * 1024));
+    expect(bomb.byteLength).toBeLessThan(1024 * 1024);
+    await expect(decodePng(bomb)).rejects.toThrow("more data than its header allows");
+  });
+
+  it("inspects the header of a PNG it can read, and says why it cannot read another", async () => {
+    const png = await encodePng({ width: 3, height: 2, data: new Uint8Array(3 * 2 * 4) });
+    expect(inspectPng(png)).toEqual({ width: 3, height: 2, colorType: 6 });
+    expect(() => inspectPng(Uint8Array.of(1, 2, 3))).toThrow("Not a PNG");
+    expect(() => inspectPng(patched(png, BIT_DEPTH_AT, 16))).toThrow("bit depth 16");
+    expect(() => inspectPng(patched(png, INTERLACE_AT, 1))).toThrow("Interlaced");
   });
 
   it("refuses an unknown filter and truncated data", async () => {

@@ -59,6 +59,19 @@ export const NewToken: Story = {
       <SetupSnippet
         token="vrt_0123456789abcdef0123456789abcdef0123456789abcdef"
         origin="https://vrt.example.com"
+        capture="storybook"
+      />
+    </Page>
+  ),
+};
+
+export const NewTokenForScreenshotsFromCi: Story = {
+  render: () => (
+    <Page>
+      <SetupSnippet
+        token="vrt_0123456789abcdef0123456789abcdef0123456789abcdef"
+        origin="https://vrt.example.com"
+        capture="images"
       />
     </Page>
   ),

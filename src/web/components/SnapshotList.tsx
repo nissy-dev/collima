@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import type { Snapshot } from "../api";
 import { groupByTitle, type ListItem, listItems } from "../snapshot-search";
+import { snapshotSize } from "../snapshot-size";
 import { SnapshotChip } from "./Chip";
 import { RowMain, Thumb } from "./Rows";
 import styles from "./SnapshotList.module.css";
@@ -52,7 +53,7 @@ export function SnapshotList(props: {
           <button type="button" className={styles.row} onClick={() => props.onOpen(item.snapshot)}>
             <Thumb src={props.thumbUrl(item.snapshot)} />
             <RowMain title={item.snapshot.name} />
-            <Muted numeric>{item.snapshot.viewport}px</Muted>
+            <Muted numeric>{snapshotSize(item.snapshot)}</Muted>
             <SnapshotChip snapshot={item.snapshot} />
           </button>
         )

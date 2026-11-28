@@ -122,7 +122,7 @@ export async function createProject(
   t: TestEnv,
   cookie: string,
   id = "demo",
-  extra: { repo?: string; defaultBranch?: string } = {},
+  extra: { repo?: string; defaultBranch?: string; capture?: "storybook" | "images" } = {},
 ): Promise<string> {
   const res = await call(t, "/api/projects", { method: "POST", cookie, body: { id, ...extra } });
   if (!res.ok) throw new Error(`Could not create project: ${await res.text()}`);
@@ -205,6 +205,46 @@ export async function upload(
     if (!res.ok) throw new Error(`Could not upload ${file.path}: ${await res.text()}`);
   }
   await beforeFinalize?.(build.id);
+  const finalizeRes = await call(t, `/api/ci/builds/${build.id}/finalize`, { method: "POST", token });
+  if (!finalizeRes.ok) throw new Error(`Could not finalize: ${await finalizeRes.text()}`);
+  return build;
+}
+
+/** Uploads screenshots taken in CI, keyed by snapshot name; returns the build and the hashes it sent. */
+export async function uploadImages(
+  t: TestEnv,
+  token: string,
+  images: Record<string, Uint8Array>,
+  meta: BuildMeta,
+) {
+  const described = await Promise.all(
+    Object.entries(images).map(async ([name, bytes]) => ({
+      name,
+      hash: await sha256Hex(bytes),
+      size: bytes.byteLength,
+      bytes,
+    })),
+  );
+  const createRes = await call(t, "/api/ci/builds", {
+    method: "POST",
+    token,
+    body: {
+      commit: "0123456789abcdef0123456789abcdef01234567",
+      ...meta,
+      images: described.map(({ name, hash, size }) => ({ name, hash, size })),
+    },
+  });
+  if (!createRes.ok) throw new Error(`Could not create build: ${await createRes.text()}`);
+  const build = (await createRes.json()) as { id: string; number: number; missing: string[] };
+  for (const hash of build.missing) {
+    const image = described.find((d) => d.hash === hash)!;
+    const res = await call(t, `/api/ci/builds/${build.id}/files/${hash}`, {
+      method: "PUT",
+      token,
+      raw: image.bytes,
+    });
+    if (!res.ok) throw new Error(`Could not upload ${image.name}: ${await res.text()}`);
+  }
   const finalizeRes = await call(t, `/api/ci/builds/${build.id}/finalize`, { method: "POST", token });
   if (!finalizeRes.ok) throw new Error(`Could not finalize: ${await finalizeRes.text()}`);
   return build;

@@ -11,6 +11,11 @@ describe("build lifecycle", () => {
       { builds: 2, reviewers: 2, defaultBranch: true },
       10_000,
     ],
+    [
+      "2 builds of a project that uploads images and 2 reviewers",
+      { builds: 2, reviewers: 2, images: true },
+      5_000,
+    ],
   ];
 
   it.each(worlds)("keeps every invariant in every interleaving of %s", (_name, options, trivialSize) => {

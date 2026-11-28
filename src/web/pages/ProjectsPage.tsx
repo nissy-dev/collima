@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from "react";
-import { ApiError, api, type Project, timeAgo, useResource } from "../api";
+import { ApiError, api, type CaptureKind, type Project, timeAgo, useResource } from "../api";
 import { Button } from "../components/Button";
 import { StatusChip } from "../components/Chip";
 import { ErrorNote } from "../components/ErrorNote";
@@ -10,8 +10,18 @@ import { Lede, Muted } from "../components/Text";
 import { PROJECT_ID_PATTERN } from "../project-id";
 import styles from "./ProjectsPage.module.css";
 
-function NewProject({ onCreated }: { onCreated: (token: string) => void }) {
-  const [form, setForm] = useState({ id: "", repo: "", defaultBranch: "main" });
+interface Created {
+  token: string;
+  capture: CaptureKind;
+}
+
+function NewProject({ onCreated }: { onCreated: (created: Created) => void }) {
+  const [form, setForm] = useState({
+    id: "",
+    repo: "",
+    defaultBranch: "main",
+    capture: "storybook" as CaptureKind,
+  });
   const [error, setError] = useState<string | null>(null);
 
   const submit = async (e: FormEvent) => {
@@ -19,13 +29,13 @@ function NewProject({ onCreated }: { onCreated: (token: string) => void }) {
     setError(null);
     try {
       const res = await api<{ token: string }>("/api/projects", { method: "POST", body: form });
-      onCreated(res.token);
+      onCreated({ token: res.token, capture: form.capture });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not create the project.");
     }
   };
 
-  const field = (key: keyof typeof form) => ({
+  const field = (key: "id" | "repo" | "defaultBranch") => ({
     value: form[key],
     onChange: (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [key]: e.target.value }),
   });
@@ -43,6 +53,17 @@ function NewProject({ onCreated }: { onCreated: (token: string) => void }) {
         <label htmlFor="p-branch">Default branch</label>
         <input id="p-branch" required {...field("defaultBranch")} />
       </div>
+      <div className={styles.field}>
+        <label htmlFor="p-capture">Screenshots from (cannot change later)</label>
+        <select
+          id="p-capture"
+          value={form.capture}
+          onChange={(e) => setForm({ ...form, capture: e.target.value as CaptureKind })}
+        >
+          <option value="storybook">Storybook, captured by collima</option>
+          <option value="images">CI, uploaded as PNG files</option>
+        </select>
+      </div>
       <Button variant="primary">Create project</Button>
       {error && (
         <div className={styles.error}>
@@ -53,10 +74,15 @@ function NewProject({ onCreated }: { onCreated: (token: string) => void }) {
   );
 }
 
+const CAPTURE_LABELS: Record<CaptureKind, string> = {
+  storybook: "Storybook",
+  images: "Screenshots from CI",
+};
+
 function ProjectRow({ project: p }: { project: Project }) {
   return (
     <Row href={`/projects/${p.id}`}>
-      <RowMain title={p.name} detail={p.repo} />
+      <RowMain title={p.name} detail={[CAPTURE_LABELS[p.capture], p.repo].filter(Boolean).join(", ")} />
       <Muted>
         {p.buildCount && p.lastBuildAt
           ? `${p.buildCount} ${p.buildCount === 1 ? "build" : "builds"}, last ${timeAgo(p.lastBuildAt)}`
@@ -76,7 +102,7 @@ interface ProjectList {
 export function ProjectsPage() {
   const { data, current, error, reload } = useResource<ProjectList>("/api/projects");
   const [creating, setCreating] = useState(false);
-  const [created, setCreated] = useState<string | null>(null);
+  const [created, setCreated] = useState<Created | null>(null);
   if (error && !current) {
     return (
       <Page>
@@ -108,16 +134,16 @@ export function ProjectsPage() {
 
       {empty && !creating && (
         <Lede>
-          A project holds the screenshots of one Storybook. Create one to get the token your CI uses to upload
-          builds.
+          A project holds the screenshots of one Storybook, or the screenshots one test suite takes in CI.
+          Create one to get the token your CI uses to upload builds.
         </Lede>
       )}
-      {created && <SetupSnippet token={created} origin={location.origin} />}
+      {created && <SetupSnippet token={created.token} origin={location.origin} capture={created.capture} />}
       {error && <ErrorNote>{error.message}</ErrorNote>}
       {!created && (empty || creating) && (
         <NewProject
-          onCreated={(token) => {
-            setCreated(token);
+          onCreated={(project) => {
+            setCreated(project);
             setCreating(false);
             reload();
           }}
@@ -133,6 +159,32 @@ export function ProjectsPage() {
       )}
 
       <ServiceNotes list={data} />
+    </Page>
+  );
+}
+
+export function DemoProjectsPage() {
+  const { data, error } = useResource<{ projects: Project[] }>("/api/demo");
+  if (error) {
+    return (
+      <Page>
+        <ErrorNote>{error.message}</ErrorNote>
+      </Page>
+    );
+  }
+  if (!data) return null;
+  return (
+    <Page>
+      <PageHead title="Demo projects" />
+      <Lede>
+        Read-only visual tests: a Storybook that collima captures, or the screenshots a test suite takes in
+        CI. Open a build to see what changed.
+      </Lede>
+      <Rows>
+        {data.projects.map((p) => (
+          <ProjectRow key={p.id} project={p} />
+        ))}
+      </Rows>
     </Page>
   );
 }

@@ -699,3 +699,101 @@ describe("vrt upload", () => {
     expect((await vrt([])).code).toBe(2);
   });
 });
+
+describe("vrt upload-images", () => {
+  let WHITE;
+  let RED;
+  let imagesToken;
+
+  beforeAll(async () => {
+    WHITE = await solid(4, 4, [255, 255, 255]);
+    RED = await solid(4, 4, [255, 0, 0]);
+  });
+
+  beforeEach(async () => {
+    imagesToken = await createProject(t, cookie, "screens", { capture: "images" });
+  });
+
+  const uploadImages = (screenshots, ...extra) =>
+    vrt(["upload-images", screenshots, "--url", url, "--token", imagesToken, ...MAIN, "--no-wait", ...extra]);
+
+  it("names each PNG by its path, skips other files and uploads only the images the project lacks", async () => {
+    const screenshots = await writeStorybook("shots", {
+      "button/primary.png": WHITE,
+      "home.PNG": RED,
+      "report.html": "<h1>not a screenshot</h1>",
+    });
+    const first = await uploadImages(screenshots);
+    expect(first).toMatchObject({ code: 0, stderr: "" });
+    expect(first.stdout).toContain("Found 2 files");
+    expect(first.stdout).toContain("uploading 2 new files");
+    const [build] = (await (await call(t, "/api/projects/screens", { cookie })).json()).builds;
+    await runWorkflow(t, build.id);
+    const snapshots = (await (await call(t, `/api/builds/${build.id}`, { cookie })).json()).snapshots;
+    expect(snapshots.map((s) => s.storyId)).toEqual(["button/primary", "home"]);
+
+    await writeFile(join(screenshots, "home.PNG"), WHITE);
+    const second = await uploadImages(screenshots);
+    expect(second.stdout).toContain("uploading 0 new files");
+  });
+
+  it("refuses viewports, a missing directory and an empty one", async () => {
+    const screenshots = await writeStorybook("shots-empty", { "notes.txt": "nothing" });
+    expect((await uploadImages(screenshots, "--viewports", "375")).stderr).toContain("--viewports applies");
+    const missingDir = await vrt(["upload-images", "--url", url, "--token", imagesToken, ...MAIN]);
+    expect(missingDir).toMatchObject({ code: 2 });
+    expect(missingDir.stderr).toContain("Pass the directory of your screenshots");
+    expect((await uploadImages(screenshots)).stderr).toContain("No files to upload");
+  });
+
+  it("is what the action runs when images-dir is set", async () => {
+    const screenshots = await writeStorybook("action-shots", { "home.png": WHITE });
+    t.onWorkflowCreate = async (id) => void (await runWorkflow(t, id));
+    const action = await readFile("action.yml", "utf8");
+    const script = action.split("run: |\n")[1].replace(/^ {8}/gm, "");
+    const result = await new Promise((resolve) => {
+      execFile(
+        "bash",
+        ["-c", script],
+        {
+          env: {
+            PATH: process.env.PATH,
+            GITHUB_ACTION_PATH: process.cwd(),
+            VRT_URL: url,
+            VRT_TOKEN: imagesToken,
+            VRT_DIR: "storybook-static",
+            VRT_IMAGES_DIR: screenshots,
+            VRT_VIEWPORTS: "375",
+            VRT_EXIT_ZERO: "true",
+            VRT_BRANCH: "feature",
+            VRT_COMMIT: "4".repeat(40),
+          },
+        },
+        (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr }),
+      );
+    });
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toContain("Found 1 files");
+    const [build] = (await (await call(t, "/api/projects/screens", { cookie })).json()).builds;
+    expect(build).toMatchObject({ branch: "feature", viewports: [] });
+  });
+
+  it("explains which command a project takes when the token is for the other kind", async () => {
+    const screenshots = await writeStorybook("shots-sb", { "home.png": WHITE });
+    const wrong = await vrt([
+      "upload-images",
+      screenshots,
+      "--url",
+      url,
+      "--token",
+      token,
+      ...MAIN,
+      "--no-wait",
+    ]);
+    expect(wrong.code).toBe(2);
+    expect(wrong.stderr).toContain("vrt upload");
+    const sb = await writeStorybook("sb-for-images", storybook({ "a--a": {} }));
+    const other = await vrt(["upload", sb, "--url", url, "--token", imagesToken, ...MAIN, "--no-wait"]);
+    expect(other.stderr).toContain("vrt upload-images");
+  });
+});

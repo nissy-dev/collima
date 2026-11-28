@@ -16,11 +16,13 @@ import {
   type Json,
   login,
   REVIEWER,
+  runWorkflow,
   solid,
   storybook,
   storybookLink,
   type TestEnv,
   upload,
+  uploadImages,
 } from "./helpers";
 
 installFakeCapture();
@@ -929,11 +931,46 @@ describe("images", () => {
 describe("public demo", () => {
   it("is disabled unless a project is configured", async () => {
     expect((await call(t, "/api/demo")).status).toBe(404);
-    t.env.DEMO_PROJECT_ID = "demo";
+    t.env.DEMO_PROJECT_ID = "demo, Not An Id,shots,";
     expect(await json(await call(t, "/api/me"))).toMatchObject({
-      demo: { enabled: true, projectId: "demo" },
+      demo: { enabled: true, projectIds: ["demo", "shots"] },
     });
-    expect((await call(t, "/api/demo")).status).toBe(404);
+    expect(await json(await call(t, "/api/demo"))).toEqual({ projects: [] });
+    expect((await call(t, "/api/demo/projects/demo")).status).toBe(404);
+  });
+
+  it("lists every configured project, of either kind and in the configured order, and reads each one", async () => {
+    const storybookToken = await createProject(t, cookie, "demo");
+    const imagesToken = await createProject(t, cookie, "shots", { capture: "images" });
+    await createProject(t, cookie, "private");
+    fake.renders.set("button--primary", await solid(10, 10, [31, 95, 209]));
+    await build(t, storybookToken, storybook({ "button--primary": {} }), { branch: "main" });
+    const { id: imagesBuild } = await uploadImages(
+      t,
+      imagesToken,
+      { home: await solid(8, 8, [0, 0, 0]) },
+      {
+        branch: "main",
+      },
+    );
+    await runWorkflow(t, imagesBuild);
+    t.env.DEMO_PROJECT_ID = "demo,shots";
+
+    const list = await json(await call(t, "/api/demo"));
+    expect(list.projects.map((p: Json) => [p.id, p.capture, p.buildCount])).toEqual([
+      ["demo", "storybook", 1],
+      ["shots", "images", 1],
+    ]);
+    t.env.DEMO_PROJECT_ID = "shots,demo";
+    const reordered = await json(await call(t, "/api/demo"));
+    expect(reordered.projects.map((p: Json) => p.id)).toEqual(["shots", "demo"]);
+    t.env.DEMO_PROJECT_ID = "demo,shots";
+    const shots = await json(await call(t, "/api/demo/projects/shots"));
+    expect(shots.builds.map((b: Json) => b.id)).toEqual([imagesBuild]);
+    expect((await call(t, "/api/demo/projects/private")).status).toBe(404);
+    expect((await call(t, "/api/demo/projects/shots/storybook")).status).toBe(404);
+    const images = await json(await call(t, `/api/demo/builds/${imagesBuild}`));
+    expect(images).toMatchObject({ project: { id: "shots", capture: "images" }, storybookUrl: null });
   });
 
   it("exposes only the configured project's results and Storybook", async () => {
@@ -949,7 +986,7 @@ describe("public demo", () => {
     });
     t.env.DEMO_PROJECT_ID = "demo";
 
-    const project = await json(await call(t, "/api/demo"));
+    const project = await json(await call(t, "/api/demo/projects/demo"));
     expect(project.project).toMatchObject({
       id: "demo",
       repo: "nissy-dev/collima",
@@ -973,7 +1010,9 @@ describe("public demo", () => {
       (await call(t, `/api/demo/img/${privateBuild}/${privateDetail.snapshots[0].id}/current`)).status,
     ).toBe(404);
 
-    const storybookRes = await call(t, "/api/demo/storybook");
+    expect((await call(t, "/api/demo/projects/private")).status).toBe(404);
+    expect((await call(t, "/api/demo/projects/private/storybook")).status).toBe(404);
+    const storybookRes = await call(t, "/api/demo/projects/demo/storybook");
     expect(storybookRes.status).toBe(302);
     expect(storybookRes.headers.get("location")).toContain(`/_sb/${demoBuild}/`);
     const buildStorybook = await call(t, demoDetail.storybookUrl);

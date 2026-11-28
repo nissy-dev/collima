@@ -31,6 +31,7 @@ the capture workflow and reviewers can act on the builds of a branch. In each re
 - a build replaced by a newer one stays failed
 - a build fails only when it is replaced, its workflow gives up or its story does not render
 - a build never gets more than one workflow
+- a build of a project that uploads images never opens a browser
 - a workflow that is over does not leave its build in progress
 - a baseline is an earlier build that was passed or accepted
 - once reviews are answered, the status follows from the comparison and the verdict
@@ -47,24 +48,25 @@ each one turns away every caller not named for it.
 | Who             | What                                                                                               | Route                                          | Lets in                                |
 | --------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------- | -------------------------------------- |
 | Anyone          | See who is signed in, how to sign in, whether a demo is public, and whether an update is available | `GET /api/me`                                  | anyone                                 |
-| Anyone          | Search the builds of the public demo project, one page at a time                                   | `GET /api/demo`                                | anyone                                 |
-| Anyone          | See a build and its snapshots in the public demo project                                           | `GET /api/demo/builds/:id`                     | anyone                                 |
-| Anyone          | Look at a screenshot or diff from the public demo project                                          | `GET /api/demo/img/:buildId/:snapshotId/:kind` | anyone                                 |
-| Anyone          | Open the latest Storybook of the public demo project                                               | `GET /api/demo/storybook`                      | anyone                                 |
-| Anyone          | Open the Storybook of a build of the public demo project                                           | `GET /api/demo/builds/:id/storybook`           | anyone                                 |
+| Anyone          | List the public demo projects                                                                      | `GET /api/demo`                                | anyone                                 |
+| Anyone          | Search the builds of a public demo project, one page at a time                                     | `GET /api/demo/projects/:id`                   | anyone                                 |
+| Anyone          | See a build and its snapshots in a public demo project                                             | `GET /api/demo/builds/:id`                     | anyone                                 |
+| Anyone          | Look at a screenshot or diff from a public demo project                                            | `GET /api/demo/img/:buildId/:snapshotId/:kind` | anyone                                 |
+| Anyone          | Open the latest Storybook of a public demo project                                                 | `GET /api/demo/projects/:id/storybook`         | anyone                                 |
+| Anyone          | Open the Storybook of a build of a public demo project                                             | `GET /api/demo/builds/:id/storybook`           | anyone                                 |
 | Anyone          | Start signing in with GitHub                                                                       | `GET /auth/github`                             | anyone                                 |
 | Anyone          | Finish signing in with GitHub                                                                      | `GET /auth/github/callback`                    | anyone                                 |
 | Anyone          | Sign in as the local developer (localhost only)                                                    | `POST /api/auth/dev`                           | anyone                                 |
 | Anyone          | Sign out                                                                                           | `POST /api/auth/logout`                        | anyone                                 |
-| CI              | Declare the files of a Storybook build                                                             | `POST /api/ci/builds`                          | upload token                           |
-| CI              | Upload one file of the build                                                                       | `PUT /api/ci/builds/:id/files/:hash`           | upload token                           |
-| CI              | Start capturing the build                                                                          | `POST /api/ci/builds/:id/finalize`             | upload token                           |
+| CI              | Declare the files of a Storybook build, or the screenshots of a build taken in CI                  | `POST /api/ci/builds`                          | upload token                           |
+| CI              | Upload one file or screenshot of the build                                                         | `PUT /api/ci/builds/:id/files/:hash`           | upload token                           |
+| CI              | Start capturing or storing the build                                                               | `POST /api/ci/builds/:id/finalize`             | upload token                           |
 | CI              | Wait for the result of the build                                                                   | `GET /api/ci/builds/:id`                       | upload token                           |
 | Reviewer        | Browse the Storybook of a build                                                                    | `GET /_sb/:buildId/:token/*`                   | whoever has the build's Storybook link |
 | Capture browser | Load the Storybook of a build while capturing it                                                   | `GET /_capture/:buildId/:token/*`              | whoever has the build's Storybook link |
 | Reviewer        | Look at a screenshot or a diff                                                                     | `GET /img/:buildId/:snapshotId/:kind`          | signed-in user                         |
 | Reviewer        | List the projects                                                                                  | `GET /api/projects`                            | signed-in user                         |
-| Reviewer        | Create a project and its upload token                                                              | `POST /api/projects`                           | signed-in user                         |
+| Reviewer        | Create a project and its upload token, choosing for good where its screenshots come from           | `POST /api/projects`                           | signed-in user                         |
 | Reviewer        | Replace the upload token of a project                                                              | `POST /api/projects/:id/token`                 | signed-in user                         |
 | Reviewer        | Search the builds of a project, one page at a time                                                 | `GET /api/projects/:id`                        | signed-in user                         |
 | Reviewer        | Open the latest Storybook of a branch                                                              | `GET /api/projects/:id/storybook`              | signed-in user                         |

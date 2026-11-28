@@ -30,6 +30,7 @@ import {
   unsettled,
 } from "../review-failures";
 import { groupByTitle, matchesSnapshot, snapshotsIn } from "../snapshot-search";
+import { snapshotSize } from "../snapshot-size";
 import { useSearchParam } from "../url";
 import styles from "./BuildPage.module.css";
 
@@ -65,14 +66,14 @@ function BaselineNote({ baseline, running }: { baseline: BuildDetail["baseline"]
       </>
     );
   }
-  return running ? null : "No earlier build to compare with, so every story is new.";
+  return running ? null : "No earlier build to compare with, so every snapshot is new.";
 }
 
 function Progress({ done, total }: { done: number; total: number }) {
   return (
     <div className={styles.progress} role="status">
       <progress className={styles.bar} value={done} max={total || 1} />
-      <Muted>{total ? `Captured ${done} of ${total} snapshots` : "Reading the Storybook…"}</Muted>
+      <Muted>{total ? `Stored ${done} of ${total} snapshots` : "Reading the upload…"}</Muted>
     </div>
   );
 }
@@ -134,9 +135,11 @@ function BuildHead({
         }
         actions={
           <>
-            <ButtonLink href={data.storybookUrl} target="_blank" rel="noreferrer">
-              Open Storybook
-            </ButtonLink>
+            {data.storybookUrl && (
+              <ButtonLink href={data.storybookUrl} target="_blank" rel="noreferrer">
+                Open Storybook
+              </ButtonLink>
+            )}
             {reviewable && counts.unreviewed > 0 && (
               <Button variant="accept" onClick={() => review({ label: "Accept all" }, "accepted")}>
                 Accept all {counts.unreviewed} remaining
@@ -196,7 +199,7 @@ function SnapshotFilters({ filter }: { filter: ReturnType<typeof useSnapshotFilt
     <>
       {(filter.tabs.length > 0 || filter.search) && (
         <Toolbar>
-          <SearchBox label="Search stories" value={filter.search} onChange={filter.setSearch} />
+          <SearchBox label="Search snapshots" value={filter.search} onChange={filter.setSearch} />
         </Toolbar>
       )}
       {filter.nothingFound && <Lede>No story matches this search.</Lede>}
@@ -264,7 +267,7 @@ export function BuildPage({ id, readOnly = false }: { id: string; readOnly?: boo
           onClose={viewer.close}
           error={notice}
           onReview={(value) =>
-            review({ snapshotIds: [open.id], label: `${open.name} (${open.viewport}px)` }, value)
+            review({ snapshotIds: [open.id], label: `${open.name} (${snapshotSize(open)})` }, value)
           }
         />
       )}

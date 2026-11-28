@@ -100,6 +100,7 @@ describe("limits", () => {
       browserMinutesPerDay: 120,
       maxSnapshotsPerBuild: 5000,
       maxBuildBytes: 300 * 1024 * 1024,
+      maxImageBytes: 20 * 1024 * 1024,
       uploadBytesPerDay: 2000 * 1024 * 1024,
       maxBuildsPerDay: 500,
       retentionDays: 30,
@@ -150,8 +151,18 @@ describe("limits", () => {
   });
 
   it("clamps values that are out of range", () => {
-    const env = { CAPTURE_BROWSERS: "1000", CAPTURE_PAGES: "1000", MAX_CONCURRENT_BROWSERS: "100000" } as Env;
-    expect(limits(env)).toMatchObject({ browsers: 64, pages: 16, maxConcurrentBrowsers: 200 });
+    const env = {
+      CAPTURE_BROWSERS: "1000",
+      CAPTURE_PAGES: "1000",
+      MAX_CONCURRENT_BROWSERS: "100000",
+      MAX_IMAGE_MB: "1000",
+    } as Env;
+    expect(limits(env)).toMatchObject({
+      browsers: 64,
+      pages: 16,
+      maxConcurrentBrowsers: 200,
+      maxImageBytes: 95 * 1024 * 1024,
+    });
   });
 
   it("counts days in UTC", () => {

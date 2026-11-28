@@ -1,7 +1,8 @@
 # Create a project and upload from CI
 
-A project holds the screenshots of one Storybook. Each project has its own upload token, which CI uses
-to send builds.
+A project holds the screenshots of one Storybook, which collima captures, or the screenshots that one
+test suite takes in CI, such as Vitest browser mode (`toMatchScreenshot`) or Playwright
+(`toHaveScreenshot`). Each project has its own upload token, which CI uses to send builds.
 
 ## Create a project
 
@@ -13,6 +14,10 @@ to send builds.
      this repository.
    - **Default branch**: the branch whose builds become the baseline, usually `main`. Its builds are
      accepted automatically, except builds of a pull request.
+   - **Screenshots from**: **Storybook** when CI uploads a built Storybook and collima captures every
+     story, or **CI** when your tests write PNG files and CI uploads them. It cannot be changed later:
+     screenshots from Browser Rendering and from your CI runner differ in fonts and anti-aliasing, so
+     one baseline cannot hold both. To use both, create two projects.
 3. Choose **Create project**. The page shows the upload token and the workflow steps to add.
 
 The upload token is shown only once. Save it as the secret `VRT_TOKEN` of the repository you want to
@@ -53,17 +58,18 @@ jobs:
           # viewports: "375,1280"
 ```
 
-| Input                  | Default            | What it is                                                                               |
-| ---------------------- | ------------------ | ---------------------------------------------------------------------------------------- |
-| `url`                  |                    | URL of your deployment                                                                   |
-| `token`                |                    | The project's upload token                                                               |
-| `storybook-dir`        | `storybook-static` | Directory of the built Storybook                                                         |
-| `viewports`            | `1280`             | Comma-separated widths in px. Every story is captured once per width                     |
-| `exit-zero-on-changes` | `true`             | Do not fail the job when changes wait for a review. The commit status still reports them |
-| `branch`               | detected           | Branch being tested, for events the CLI cannot read it from                              |
-| `commit`               | detected           | Commit being tested                                                                      |
-| `pr`                   | detected           | Pull request number                                                                      |
-| `base-branch`          | detected           | Branch to take baselines from                                                            |
+| Input                  | Default            | What it is                                                                                |
+| ---------------------- | ------------------ | ----------------------------------------------------------------------------------------- |
+| `url`                  |                    | URL of your deployment                                                                    |
+| `token`                |                    | The project's upload token                                                                |
+| `storybook-dir`        | `storybook-static` | Directory of the built Storybook                                                          |
+| `images-dir`           |                    | Directory of PNG screenshots, for a project that takes them in CI. Replaces the Storybook |
+| `viewports`            | `1280`             | Comma-separated widths in px. Every story is captured once per width                      |
+| `exit-zero-on-changes` | `true`             | Do not fail the job when changes wait for a review. The commit status still reports them  |
+| `branch`               | detected           | Branch being tested, for events the CLI cannot read it from                               |
+| `commit`               | detected           | Commit being tested                                                                       |
+| `pr`                   | detected           | Pull request number                                                                       |
+| `base-branch`          | detected           | Branch to take baselines from                                                             |
 
 Builds of the push to the default branch are accepted automatically and become the baseline; see
 [how the baseline is chosen](reviewing.md#how-the-baseline-is-chosen).
@@ -78,12 +84,39 @@ request it was), pass `--branch`, `--commit` and `--pr` (the action's `branch`, 
 inputs): those events run on the default branch, and uploading them as it would make the pull request the
 baseline.
 
+## Upload screenshots taken in CI
+
+For a project created with **Screenshots from: CI**, run the tests that write your screenshots, then
+pass their folder to the action as `images-dir`:
+
+```yaml
+- run: npx vitest run
+- uses: <your-org>/collima@main
+  with:
+    url: https://collima.<your-subdomain>.workers.dev
+    token: ${{ secrets.VRT_TOKEN }}
+    images-dir: screenshots
+```
+
+- Every `.png` under the folder is uploaded; other files are skipped. A screenshot is named by its path
+  without `.png`: `checkout/payment-form.png` is the snapshot `payment-form` under `checkout`, and is
+  compared with the snapshot of the same name in the baseline.
+- Only images the project does not have yet are sent, so an unchanged screenshot costs no upload.
+- Screenshots must be 8-bit PNGs (RGB, RGBA or grey, not palette or interlaced), at most
+  `MAX_IMAGE_MB` each, which is what Vitest and Playwright write. Others are refused with the reason.
+- `viewports` does not apply: your tests choose the size, which the review page shows.
+- Pin the runner image and the browser version your tests use. collima compares pixels and cannot tell a
+  font that changed with the runner from a change to your UI.
+- Your tests should not fail on a screenshot that differs from the one in git, or should not compare at
+  all, so that collima's review decides.
+
 ## Upload from anywhere else
 
 Outside GitHub Actions, run the CLI directly. It has no dependencies and needs Node.js 20 or later.
 
 ```sh
 node cli/vrt.mjs upload storybook-static --url https://... --token vrt_... --branch my-branch --commit <sha>
+node cli/vrt.mjs upload-images screenshots --url https://... --token vrt_... --branch my-branch --commit <sha>
 ```
 
 Without `--branch`, the CLI takes the branch that git has checked out. CI services that check out a

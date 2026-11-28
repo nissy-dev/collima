@@ -1,6 +1,6 @@
 # 0010. Isolate the public demo and deploy it as a reproducible persistent stack
 
-- Status: Accepted
+- Status: Superseded by 0018
 - Date: 2026-11-18
 
 ## Context

@@ -2,9 +2,11 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   DEMO_NAMES,
+  DEMO_PROJECTS,
   demoConfig,
   demoProjectSeed,
   ensureDemoResources,
+  newUploadToken,
   validDemoToken,
 } from "../../scripts/demo/deploy.mjs";
 
@@ -64,9 +66,12 @@ describe("demo deployment", () => {
       worker: "collima-demo",
       database: "collima-demo",
       bucket: "collima-demo",
-      project: "collima",
       workflow: "collima-demo-capture",
     });
+    expect(Object.values(DEMO_PROJECTS).map((p) => [p.id, p.capture])).toEqual([
+      ["collima", "storybook"],
+      ["collima-vitest", "images"],
+    ]);
     expect(config.name).toBe("collima-demo");
     expect(config.d1_databases[0]).toMatchObject({
       database_name: "collima-demo",
@@ -80,7 +85,7 @@ describe("demo deployment", () => {
     });
     expect(config.vars).toMatchObject({
       PUBLIC_URL: "",
-      DEMO_PROJECT_ID: "collima",
+      DEMO_PROJECT_ID: "collima,collima-vitest",
       GITHUB_ALLOWED_USERS: "",
       GITHUB_ALLOWED_ORGS: "",
       ACCESS_TEAM_DOMAIN: "",
@@ -88,11 +93,36 @@ describe("demo deployment", () => {
     });
   });
 
-  it("seeds the project idempotently with bound values", () => {
-    expect(demoProjectSeed("token-hash", 123)).toEqual({
+  it("seeds each project idempotently with bound values, never changing its capture kind", () => {
+    const storybookSeed = demoProjectSeed(DEMO_PROJECTS.storybook, "token-hash", 123);
+    expect(storybookSeed).toEqual({
       sql: expect.stringContaining("ON CONFLICT(id) DO UPDATE"),
-      params: ["collima", "collima", "nissy-dev/collima", "main", "token-hash", 123],
+      params: ["collima", "collima", "nissy-dev/collima", "main", "token-hash", "storybook", 123],
     });
+    expect(storybookSeed.sql.split("DO UPDATE")[1]).not.toContain("capture");
+    expect(demoProjectSeed(DEMO_PROJECTS.vitest, "other-hash", 123).params).toEqual([
+      "collima-vitest",
+      "collima-vitest",
+      "nissy-dev/collima",
+      "main",
+      "other-hash",
+      "images",
+      123,
+    ]);
+  });
+
+  it("makes a new upload token for the Vitest project on every deploy", () => {
+    const first = newUploadToken();
+    expect(validDemoToken(first)).toBe(true);
+    expect(newUploadToken()).not.toBe(first);
+  });
+
+  it("uploads the Vitest screenshots on main and as a pending visual difference", () => {
+    expect(demoDeploy).toContain('"demo:screenshots"');
+    expect(demoDeploy).toContain('uploadImages("main")');
+    expect(demoDeploy).toContain('uploadImages("demo-diff")');
+    expect(demoDeploy).toContain('"upload-images"');
+    expect(workflow("demo")).toContain("playwright install --with-deps chromium");
   });
 
   it("creates missing resources and reuses existing ones", async () => {

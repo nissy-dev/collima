@@ -36,7 +36,8 @@ snapshot and has not been measured at that volume yet; see [Cost and limits](doc
 collima is not the right tool when:
 
 - you need screenshots in several browsers: it captures with Chromium only, through Browser Rendering;
-- you want to test pages from Playwright or Cypress: it captures Storybook stories only;
+- you want collima to drive your pages through Playwright or Cypress: it captures Storybook stories only,
+  though it can review the PNG screenshots your own tests take in CI;
 - your code is not on GitHub: any CI can upload, but results are reported only as GitHub commit statuses
   and pull request comments;
 - you want a managed service with support: you run it in your own account, and it is a young project.
@@ -44,6 +45,7 @@ collima is not the right tool when:
 ## What it does
 
 - Captures every story of an uploaded Storybook build with Cloudflare Browser Rendering
+- Or reviews the screenshots your tests take in CI (Vitest browser mode, Playwright), uploaded as PNG files
 - Compares the screenshots with a baseline, pixel by pixel (diff overlay, side by side, swipe)
 - Accept or reject per snapshot, or accept everything that is left
 - Reports to GitHub as a commit status and a pull request comment (the status turns green when the changes are accepted)

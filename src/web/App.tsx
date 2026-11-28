@@ -10,7 +10,7 @@ import { UpdateNote } from "./components/UpdateNote";
 import { BuildPage } from "./pages/BuildPage";
 import { LoginPage } from "./pages/LoginPage";
 import { ProjectPage } from "./pages/ProjectPage";
-import { ProjectsPage } from "./pages/ProjectsPage";
+import { DemoProjectsPage, ProjectsPage } from "./pages/ProjectsPage";
 import { TokensPage } from "./pages/TokensPage";
 
 function NotFound({ homeLabel }: { homeLabel: string }) {
@@ -24,7 +24,7 @@ function NotFound({ homeLabel }: { homeLabel: string }) {
   );
 }
 
-function DemoApp({ projectId }: { projectId: string }) {
+function DemoApp({ projectIds }: { projectIds: string[] }) {
   return (
     <>
       <header className={styles.topbar}>
@@ -35,10 +35,14 @@ function DemoApp({ projectId }: { projectId: string }) {
         <Muted>Public demo</Muted>
       </header>
       <Switch>
-        <Route path="/">{() => <ProjectPage id={projectId} readOnly />}</Route>
+        <Route path="/" component={DemoProjectsPage} />
         <Route path="/projects/:id">
           {(params) =>
-            params.id === projectId ? <ProjectPage id={projectId} readOnly /> : <NotFound homeLabel="demo" />
+            projectIds.includes(params.id) ? (
+              <ProjectPage key={params.id} id={params.id} readOnly />
+            ) : (
+              <NotFound homeLabel="demo" />
+            )
           }
         </Route>
         <Route path="/builds/:id">{(params) => <BuildPage key={params.id} id={params.id} readOnly />}</Route>
@@ -104,7 +108,7 @@ export function App() {
   if (!me) return null;
   if (!me.identity) {
     return me.demo.enabled ? (
-      <DemoApp projectId={me.demo.projectId} />
+      <DemoApp projectIds={me.demo.projectIds} />
     ) : (
       <LoginPage me={me} onDone={reload} />
     );

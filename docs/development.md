@@ -66,11 +66,18 @@ reviews it. It needs `DEV_USER` in `.dev.vars`, Chromium for Playwright
 
 ## Public demo deployment
 
-The **Demo** workflow deploys this repository's Storybook as an anonymous, read-only showcase. Its
-Worker, D1 database and R2 bucket are named `collima-demo`, and its capture Workflow is named
-`collima-demo-capture`. These persistent resources keep build history between runs and update on every
-push to `main`. Anonymous visitors can see the configured project's builds, screenshots, diffs and
-hosted Storybooks. They cannot upload, review, manage tokens or use MCP.
+The **Demo** workflow deploys an anonymous, read-only showcase with two projects: `collima`, this
+repository's Storybook captured by collima, and `collima-vitest`, the screenshots that a Vitest browser
+mode suite takes of the UI's components (`pnpm demo:screenshots`, configured in
+`vitest.screenshots.config.ts`, writing PNG files to `demo-screenshots/`). Its Worker, D1 database and R2
+bucket are named `collima-demo`, and its capture Workflow is named `collima-demo-capture`. These
+persistent resources keep build history between runs and update on every push to `main`. Anonymous
+visitors can see the configured projects' builds, screenshots, diffs and hosted Storybooks. They cannot
+upload, review, manage tokens or use MCP.
+
+To take the Vitest screenshots locally, install Chromium for Playwright once
+(`pnpm exec playwright install chromium`) and run `pnpm demo:screenshots`; add `VITE_DEMO_DIFF=true` for
+the version with visual changes.
 
 The deploy job runs only in nissy-dev/collima. Forks and copied repositories keep the workflow but
 skip the job, so they need none of the demo secrets below.
@@ -91,4 +98,7 @@ node -e 'console.log(`vrt_${require("node:crypto").randomBytes(24).toString("hex
 
 Run the **Demo** workflow manually for the first deployment. Later runs find or create the same D1
 database and R2 bucket, apply migrations, seed the `collima` project with only the token hash, deploy
-the Worker and upload the current Storybook. The command never deletes the demo stack.
+the Worker and upload the current Storybook. They also seed `collima-vitest` with the hash of a token
+made for that run alone, take the Vitest screenshots and upload them, so it needs no secret. Each project
+gets a `main` build and a `demo-diff` build with visual changes. The command never deletes the demo
+stack.

@@ -15,7 +15,7 @@ export type SnapshotStatus = "queued" | "captured" | "unchanged" | "changed" | "
 export interface Me {
   identity: { sub: string; name: string; provider: string } | null;
   auth: { github: boolean; access: boolean; dev: boolean };
-  demo: { enabled: false } | { enabled: true; projectId: string };
+  demo: { enabled: false } | { enabled: true; projectIds: string[] };
   updateAvailable: boolean;
 }
 
@@ -27,11 +27,15 @@ export interface McpToken {
   lastUsedAt: number | null;
 }
 
+/** `storybook`: collima captures an uploaded Storybook; `images`: CI uploads the screenshots. */
+export type CaptureKind = "storybook" | "images";
+
 export interface Project {
   id: string;
   name: string;
   repo: string | null;
   defaultBranch: string;
+  capture: CaptureKind;
   createdAt: number;
   buildCount?: number;
   lastStatus?: BuildStatus | null;
@@ -94,7 +98,7 @@ export interface BuildDetail {
   build: Build;
   baseline: { id: string; number: number; branch: string } | null;
   counts: Counts;
-  storybookUrl: string;
+  storybookUrl: string | null;
   snapshots: Snapshot[];
 }
 
@@ -110,7 +114,7 @@ export function projectPath(projectId: string, demo: boolean, filter: BuildFilte
   if (filter.status) params.set("status", filter.status);
   if (filter.before) params.set("before", String(filter.before));
   const query = params.size ? `?${params}` : "";
-  return `${demo ? "/api/demo" : `/api/projects/${encodeURIComponent(projectId)}`}${query}`;
+  return `${demo ? "/api/demo/projects" : "/api/projects"}/${encodeURIComponent(projectId)}${query}`;
 }
 
 export interface BuildPage {
@@ -126,7 +130,7 @@ export const imagePath = (buildId: string, snapshotId: number, kind: ImageKind, 
   demo ? `/api/demo/img/${buildId}/${snapshotId}/${kind}` : `/img/${buildId}/${snapshotId}/${kind}`;
 
 export const storybookPath = (projectId: string, demo: boolean) =>
-  demo ? "/api/demo/storybook" : `/api/projects/${projectId}/storybook`;
+  `${demo ? "/api/demo/projects" : "/api/projects"}/${encodeURIComponent(projectId)}/storybook`;
 
 export class ApiError extends Error {
   constructor(

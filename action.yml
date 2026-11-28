@@ -1,5 +1,5 @@
-name: Upload Storybook to collima
-description: Upload a built Storybook to your collima deployment and wait for the visual test result.
+name: Upload to collima
+description: Upload a built Storybook, or screenshots your tests took, to your collima deployment and wait for the visual test result.
 branding:
   icon: eye
   color: purple
@@ -13,8 +13,11 @@ inputs:
   storybook-dir:
     description: Directory containing the built Storybook.
     default: storybook-static
+  images-dir:
+    description: Directory of PNG screenshots your tests took, for a project created to take screenshots from CI. When set, storybook-dir and viewports are not used.
+    default: ""
   viewports:
-    description: Comma-separated viewport widths in px, e.g. "375,1280".
+    description: Comma-separated viewport widths in px, e.g. "375,1280". Storybook only.
     default: ""
   exit-zero-on-changes:
     description: Do not fail the job when changes need review (the commit status still reports them).
@@ -39,6 +42,7 @@ runs:
         VRT_URL: ${{ inputs.url }}
         VRT_TOKEN: ${{ inputs.token }}
         VRT_DIR: ${{ inputs.storybook-dir }}
+        VRT_IMAGES_DIR: ${{ inputs.images-dir }}
         VRT_VIEWPORTS: ${{ inputs.viewports }}
         VRT_EXIT_ZERO: ${{ inputs.exit-zero-on-changes }}
         VRT_BRANCH: ${{ inputs.branch }}
@@ -46,8 +50,12 @@ runs:
         VRT_PR: ${{ inputs.pr }}
         VRT_BASE_BRANCH: ${{ inputs.base-branch }}
       run: |
-        args=(upload "$VRT_DIR")
-        if [ -n "$VRT_VIEWPORTS" ]; then args+=(--viewports "$VRT_VIEWPORTS"); fi
+        if [ -n "$VRT_IMAGES_DIR" ]; then
+          args=(upload-images "$VRT_IMAGES_DIR")
+        else
+          args=(upload "$VRT_DIR")
+          if [ -n "$VRT_VIEWPORTS" ]; then args+=(--viewports "$VRT_VIEWPORTS"); fi
+        fi
         if [ "$VRT_EXIT_ZERO" = "true" ]; then args+=(--exit-zero-on-changes); fi
         if [ -n "$VRT_BRANCH" ]; then args+=(--branch "$VRT_BRANCH"); fi
         if [ -n "$VRT_COMMIT" ]; then args+=(--commit "$VRT_COMMIT"); fi

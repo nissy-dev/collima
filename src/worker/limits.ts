@@ -19,6 +19,8 @@ export function limits(env: Env) {
     browserMinutesPerDay: int(env.BROWSER_MINUTES_PER_DAY, 120, 1, 100_000),
     maxSnapshotsPerBuild: int(env.MAX_SNAPSHOTS_PER_BUILD, 5000, 1, 100_000),
     maxBuildBytes: int(env.MAX_BUILD_MB, 300, 1, 10_000) * 1024 * 1024,
+    /** One screenshot uploaded by CI; a Storybook file may be larger. */
+    maxImageBytes: int(env.MAX_IMAGE_MB, 20, 1, 95) * 1024 * 1024,
     uploadBytesPerDay: int(env.UPLOAD_MB_PER_DAY, 2000, 1, 1_000_000) * 1024 * 1024,
     maxBuildsPerDay: int(env.MAX_BUILDS_PER_DAY, 500, 1, 100_000),
     retentionDays: int(env.RETENTION_DAYS, 30, 1, 3650),

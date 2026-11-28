@@ -11,11 +11,29 @@ import {
   resolveIdentity,
 } from "./auth";
 import { type BuildPage, listBuilds, parseBuildQuery } from "./build-list";
-import { demoAvailability, latestDemoBuildId, readDemoBuild, readDemoImage, readDemoProject } from "./demo";
-import type { ApiTokenRow, BuildRow, Env, ProjectRow, SnapshotRow } from "./env";
+import {
+  demoAvailability,
+  demoStorybookBuildId,
+  latestDemoStorybookBuildId,
+  listDemoProjects,
+  readDemoBuild,
+  readDemoImage,
+  readDemoProject,
+} from "./demo";
+import {
+  type ApiTokenRow,
+  type BuildRow,
+  CAPTURE_KINDS,
+  type CaptureKind,
+  type Env,
+  type ProjectRow,
+  type SnapshotRow,
+} from "./env";
+import { bytesToStore, type Declaration, imageManifestOf } from "./images";
 import { browserMsToday, limits, reserveBuildToday, reserveUploadToday } from "./limits";
 import { MCP_TOKEN_PREFIX, mcp } from "./mcp";
 import { buildUrl, countSnapshots, isReviewable, reviewSnapshots } from "./pipeline";
+import { inspectPng } from "./png";
 import {
   captureToken,
   getManifest,
@@ -138,8 +156,7 @@ interface BuildRequest {
   message?: string;
   pr?: number;
   baseBranch?: string;
-  viewports: number[];
-  manifest: Manifest;
+  declaration: Declaration;
   uploadKey?: string;
 }
 
@@ -212,11 +229,30 @@ function viewportsOf(value: unknown): number[] {
   return viewports;
 }
 
-function parseBuildRequest(body: JsonObject, maxBuildBytes: number): BuildRequest {
+const WRONG_KIND: Record<CaptureKind, string> = {
+  storybook: "This project captures a Storybook: upload it with `vrt upload`, not images.",
+  images: "This project takes screenshots from CI: upload them with `vrt upload-images`, not a Storybook.",
+};
+
+function declarationOf(body: JsonObject, capture: CaptureKind, env: Env): Declaration {
+  const { maxBuildBytes, maxImageBytes, maxSnapshotsPerBuild } = limits(env);
+  const other = capture === "images" ? (body.files ?? body.viewports) : body.images;
+  if (other !== undefined && other !== null) throw badRequest(WRONG_KIND[capture]);
+  if (capture === "storybook") {
+    return {
+      kind: "storybook",
+      manifest: manifestOf(body.files, maxBuildBytes),
+      viewports: viewportsOf(body.viewports),
+    };
+  }
+  const imageLimits = { maxImages: maxSnapshotsPerBuild, maxImageBytes, maxBuildBytes };
+  return { kind: "images", manifest: imageManifestOf(body.images, imageLimits) };
+}
+
+function parseBuildRequest(body: JsonObject, project: ProjectRow, env: Env): BuildRequest {
   return {
     ...checkCommitAndBranch(body),
-    manifest: manifestOf(body.files, maxBuildBytes),
-    viewports: viewportsOf(body.viewports),
+    declaration: declarationOf(body, project.capture, env),
     message: optionalString(body.message, "message"),
     pr: Number.isInteger(body.pr) && (body.pr as number) > 0 ? (body.pr as number) : undefined,
     baseBranch: optionalString(body.baseBranch, "baseBranch", 255),
@@ -251,14 +287,22 @@ async function insertBuild(
   request: BuildRequest,
   origin: string,
 ): Promise<DeclaredBuild> {
-  const { manifest, viewports } = request;
+  const { declaration } = request;
+  const { manifest } = declaration;
+  const viewports = declaration.kind === "storybook" ? declaration.viewports : [];
   const id = randomHex(8);
   await env.BUCKET.put(keys.manifest(id), JSON.stringify(manifest), {
     httpMetadata: { contentType: "application/json" },
   });
-  const contentHash = await sha256Hex(
-    JSON.stringify([Object.entries(manifest).sort(([a], [b]) => (a < b ? -1 : 1)), [...viewports].sort()]),
-  );
+  const contentHash =
+    declaration.kind === "storybook"
+      ? await sha256Hex(
+          JSON.stringify([
+            Object.entries(manifest).sort(([a], [b]) => (a < b ? -1 : 1)),
+            [...viewports].sort(),
+          ]),
+        )
+      : null;
   try {
     const inserted = await env.DB.prepare(
       `INSERT INTO builds (id, project_id, number, branch, commit_sha, commit_message, pr_number,
@@ -311,14 +355,14 @@ async function insertNewBuild(
 
 ci.post("/builds", async (c) => {
   const project = c.var.project;
-  const request = parseBuildRequest(await readJson(c), limits(c.env).maxBuildBytes);
+  const request = parseBuildRequest(await readJson(c), project, c.env);
   const origin = publicOrigin(c.env, c.req.raw);
   const build =
     (await uploadWithKey(c.env, project.id, request.uploadKey)) ??
     (await insertNewBuild(c.env, project, request, origin));
   const { id } = build;
 
-  const hashes = [...new Set(Object.values(request.manifest))];
+  const hashes = [...new Set(Object.values(request.declaration.manifest))];
   await extendFileRetention(c.env, project.id, hashes);
   const { results } = await c.env.DB.prepare(
     `SELECT value AS hash FROM json_each(?)
@@ -335,6 +379,21 @@ ci.post("/builds", async (c) => {
   });
 });
 
+function refuseImage(png: Uint8Array, maxImageBytes: number): { error: string; status: 400 | 413 } | null {
+  if (png.byteLength > maxImageBytes) {
+    return {
+      error: `The image is above the limit of ${maxImageBytes / 1024 / 1024} MB (MAX_IMAGE_MB).`,
+      status: 413,
+    };
+  }
+  try {
+    inspectPng(png);
+    return null;
+  } catch (err) {
+    return { error: `The image cannot be compared: ${(err as Error).message}`, status: 400 };
+  }
+}
+
 ci.put("/builds/:id/files/:hash", async (c) => {
   const build = await ciBuild(c, c.req.param("id"));
   if (!build) return c.json({ error: "Build not found" }, 404);
@@ -347,6 +406,10 @@ ci.put("/builds/:id/files/:hash", async (c) => {
   const bytes = await c.req.arrayBuffer();
   if (bytes.byteLength > MAX_FILE_BYTES) return c.json({ error: "File too large" }, 413);
   if ((await sha256Hex(bytes)) !== hash) return c.json({ error: "Hash mismatch" }, 400);
+  if (c.var.project.capture === "images") {
+    const refused = refuseImage(new Uint8Array(bytes), limits(c.env).maxImageBytes);
+    if (refused) return c.json({ error: refused.error }, refused.status);
+  }
   const stored = await c.env.DB.prepare("SELECT 1 FROM files WHERE project_id = ? AND hash = ?")
     .bind(build.project_id, hash)
     .first();
@@ -427,6 +490,17 @@ async function claimUploadingBuild(env: Env, id: string): Promise<boolean> {
   return claimed.meta.changes > 0;
 }
 
+async function imagesAboveLimit(env: Env, project: ProjectRow, manifest: Manifest): Promise<string | null> {
+  if (project.capture !== "images") return null;
+  const { maxBuildBytes } = limits(env);
+  const bytes = await bytesToStore(env, project.id, manifest);
+  if (bytes <= maxBuildBytes) return null;
+  return (
+    `The images of this build are ${Math.ceil(bytes / 1024 / 1024)} MB, counting an image once for each ` +
+    `name, above the limit of ${maxBuildBytes / 1024 / 1024} MB (MAX_BUILD_MB).`
+  );
+}
+
 ci.post("/builds/:id/finalize", async (c) => {
   const build = await ciBuild(c, c.req.param("id"));
   if (!build) return c.json({ error: "Build not found" }, 404);
@@ -448,6 +522,8 @@ ci.post("/builds/:id/finalize", async (c) => {
       409,
     );
   }
+  const tooLarge = await imagesAboveLimit(c.env, c.var.project, manifest);
+  if (tooLarge) return c.json({ error: tooLarge }, 413);
 
   if (await claimUploadingBuild(c.env, build.id)) await startCapture(c.env, build);
   return c.json({ ok: true, url: buildUrl(build) });
@@ -533,11 +609,17 @@ async function serveStorybookFile(
   return new Response(obj.body, { headers });
 }
 
-async function projectOfBuild(env: Env, buildId: string): Promise<{ id: string; project_id: string } | null> {
-  return env.DB.prepare("SELECT id, project_id FROM builds WHERE id = ?")
+/** A build of a project that captures a Storybook; a build of an images project has none to serve. */
+async function storybookBuild(env: Env, buildId: string): Promise<{ id: string; project_id: string } | null> {
+  return env.DB.prepare(
+    `SELECT b.id, b.project_id FROM builds b JOIN projects p ON p.id = b.project_id
+     WHERE b.id = ? AND p.capture = 'storybook'`,
+  )
     .bind(buildId)
     .first<{ id: string; project_id: string }>();
 }
+
+const storybookUrlOf = (project: ProjectRow, url: string) => (project.capture === "storybook" ? url : null);
 
 app.get("/_sb/:buildId/:token/*", async (c) => {
   const { buildId, token } = c.req.param();
@@ -546,7 +628,7 @@ app.get("/_sb/:buildId/:token/*", async (c) => {
   if (lifetime <= 0) {
     return c.text("This link to the Storybook has expired. Open the Storybook again from collima.", 403);
   }
-  const build = await projectOfBuild(c.env, buildId);
+  const build = await storybookBuild(c.env, buildId);
   if (!build) return c.text("Not found", 404);
   const maxAge = Math.min(86_400, Math.floor(lifetime / 1000));
   return serveStorybookFile(c, build, `/_sb/${buildId}/${token}/`, `private, max-age=${maxAge}`);
@@ -555,7 +637,8 @@ app.get("/_sb/:buildId/:token/*", async (c) => {
 app.get("/_capture/:buildId/:token/*", async (c) => {
   const { buildId, token } = c.req.param();
   const build = await c.env.DB.prepare(
-    "SELECT id, project_id, capture_key FROM builds WHERE id = ? AND status = 'capturing'",
+    `SELECT b.id, b.project_id, b.capture_key FROM builds b JOIN projects p ON p.id = b.project_id
+     WHERE b.id = ? AND b.status = 'capturing' AND p.capture = 'storybook'`,
   )
     .bind(buildId)
     .first<{ id: string; project_id: string; capture_key: string | null }>();
@@ -609,6 +692,7 @@ function publicProject(p: ProjectRow) {
     name: p.name,
     repo: p.repo,
     defaultBranch: p.default_branch,
+    capture: p.capture,
     createdAt: p.created_at,
   };
 }
@@ -664,10 +748,23 @@ function publicBuildPage(page: BuildPage) {
 }
 
 app.get("/api/demo", async (c) => {
+  const projects = await listDemoProjects(c.env);
+  if (!projects) return c.json({ error: "Demo not found" }, 404);
+  return c.json({
+    projects: projects.map((p) => ({
+      ...publicProject(p),
+      buildCount: p.build_count,
+      lastStatus: p.last_status,
+      lastBuildAt: p.last_build_at,
+    })),
+  });
+});
+
+app.get("/api/demo/projects/:id", async (c) => {
   const parsed = parseBuildQuery(c.req.query());
   if (!parsed.ok) return c.json({ error: parsed.error }, 400);
-  const data = await readDemoProject(c.env, parsed.query);
-  if (!data) return c.json({ error: "Demo not found" }, 404);
+  const data = await readDemoProject(c.env, c.req.param("id"), parsed.query);
+  if (!data) return c.json({ error: "Demo project not found" }, 404);
   return c.json({ project: publicProject(data.project), ...publicBuildPage(data) });
 });
 
@@ -679,7 +776,7 @@ app.get("/api/demo/builds/:id", async (c) => {
     build: publicBuild(data.build),
     baseline: data.baseline,
     counts: await countSnapshots(c.env, data.build.id),
-    storybookUrl: `/api/demo/builds/${data.build.id}/storybook`,
+    storybookUrl: storybookUrlOf(data.project, `/api/demo/builds/${data.build.id}/storybook`),
     snapshots: data.snapshots.map(publicSnapshot),
   });
 });
@@ -697,21 +794,16 @@ app.get("/api/demo/img/:buildId/:snapshotId/:kind", async (c) => {
   });
 });
 
-app.get("/api/demo/storybook", async (c) => {
-  const buildId = await latestDemoBuildId(c.env, c.req.query("branch"));
+app.get("/api/demo/projects/:id/storybook", async (c) => {
+  const buildId = await latestDemoStorybookBuildId(c.env, c.req.param("id"), c.req.query("branch"));
   if (!buildId) return c.json({ error: "Demo build not found" }, 404);
   return c.redirect(`${await storybookPath(c.env, buildId)}index.html`);
 });
 
 app.get("/api/demo/builds/:id/storybook", async (c) => {
-  const demo = demoAvailability(c.env);
-  const build = demo.enabled
-    ? await c.env.DB.prepare("SELECT id FROM builds WHERE id = ? AND project_id = ?")
-        .bind(c.req.param("id"), demo.projectId)
-        .first<{ id: string }>()
-    : null;
-  if (!build) return c.json({ error: "Build not found" }, 404);
-  return c.redirect(`${await storybookPath(c.env, build.id)}index.html`);
+  const buildId = await demoStorybookBuildId(c.env, c.req.param("id"));
+  if (!buildId) return c.json({ error: "Build not found" }, 404);
+  return c.redirect(`${await storybookPath(c.env, buildId)}index.html`);
 });
 
 api.get("/projects", async (c) => {
@@ -743,6 +835,12 @@ api.get("/projects", async (c) => {
   });
 });
 
+function captureKindOf(value: unknown): CaptureKind {
+  if (value === undefined || value === null) return "storybook";
+  if (CAPTURE_KINDS.includes(value as CaptureKind)) return value as CaptureKind;
+  throw badRequest(`capture must be one of ${CAPTURE_KINDS.join(", ")}`);
+}
+
 api.post("/projects", async (c) => {
   const body = await readJson(c);
   const id = optionalString(body.id, "ID", 63)?.trim() ?? "";
@@ -755,12 +853,14 @@ api.post("/projects", async (c) => {
   if (repo && !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
     return c.json({ error: "Repository must look like owner/name" }, 400);
   }
+  const capture = captureKindOf(body.capture);
   const token = `vrt_${randomHex(24)}`;
   try {
     await c.env.DB.prepare(
-      "INSERT INTO projects (id, name, repo, default_branch, token_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      `INSERT INTO projects (id, name, repo, default_branch, token_hash, capture, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
     )
-      .bind(id, name, repo, defaultBranch, await sha256Hex(token), now())
+      .bind(id, name, repo, defaultBranch, await sha256Hex(token), capture, now())
       .run();
   } catch (err) {
     if (String(err).includes("UNIQUE"))
@@ -796,6 +896,7 @@ api.get("/projects/:id/storybook", async (c) => {
     .bind(c.req.param("id"))
     .first<ProjectRow>();
   if (!project) return c.json({ error: "Project not found" }, 404);
+  if (project.capture !== "storybook") return c.json({ error: "This project has no Storybook" }, 404);
   const branch = c.req.query("branch") || project.default_branch;
   const build = await c.env.DB.prepare(
     `SELECT id FROM builds WHERE project_id = ? AND branch = ? AND status != 'uploading'
@@ -810,9 +911,7 @@ api.get("/projects/:id/storybook", async (c) => {
 
 /** The UI links here rather than to the Storybook, whose link expires while a page stays open. */
 api.get("/builds/:id/storybook", async (c) => {
-  const build = await c.env.DB.prepare("SELECT id FROM builds WHERE id = ?")
-    .bind(c.req.param("id"))
-    .first<{ id: string }>();
+  const build = await storybookBuild(c.env, c.req.param("id"));
   if (!build) return c.json({ error: "Build not found" }, 404);
   return c.redirect(`${await storybookPath(c.env, build.id)}index.html`);
 });
@@ -841,7 +940,7 @@ api.get("/builds/:id", async (c) => {
     build: publicBuild(build),
     baseline,
     counts: await countSnapshots(c.env, build.id),
-    storybookUrl: `/api/builds/${build.id}/storybook`,
+    storybookUrl: storybookUrlOf(project, `/api/builds/${build.id}/storybook`),
     snapshots: results.map(publicSnapshot),
   });
 });

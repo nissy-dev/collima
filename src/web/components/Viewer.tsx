@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ImageKind, Snapshot } from "../api";
 import { shortcutKey } from "../shortcut";
+import { snapshotSize } from "../snapshot-size";
 import { Button } from "./Button";
 import { cx } from "./cx";
 import { ErrorNote } from "./ErrorNote";
@@ -250,7 +251,7 @@ export function Viewer(props: {
         <div className={styles.title}>
           <strong>{s.name}</strong>
           <span className={styles.detail}>
-            {s.title}, {s.viewport}px, {index + 1} of {list.length}
+            {[s.title, snapshotSize(s), `${index + 1} of ${list.length}`].filter(Boolean).join(", ")}
           </span>
         </div>
         {comparable && <ModeSwitch mode={mode} onChange={setMode} />}

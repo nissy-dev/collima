@@ -29,3 +29,30 @@ const thumbUrl = (s: Snapshot) => (s.image ? (SAMPLE_IMAGES[s.image] ?? null) : 
 export const Grouped: Story = {
   render: () => <SnapshotList snapshots={SNAPSHOTS} thumbUrl={thumbUrl} onOpen={() => {}} />,
 };
+
+const fromCi = (snapshot: Snapshot, id: number, path: string, width: number, height: number): Snapshot => {
+  const slash = path.lastIndexOf("/");
+  return {
+    ...snapshot,
+    id,
+    storyId: path,
+    title: path.slice(0, slash),
+    name: path.slice(slash + 1),
+    viewport: 0,
+    width,
+    height,
+  };
+};
+
+export const ScreenshotsFromCi: Story = {
+  render: () => (
+    <SnapshotList
+      snapshots={[
+        fromCi(SAMPLE_SNAPSHOTS.changed, 1, "checkout/payment-form", 1280, 720),
+        fromCi(SAMPLE_SNAPSHOTS.new, 2, "checkout/summary", 375, 812),
+      ]}
+      thumbUrl={thumbUrl}
+      onOpen={() => {}}
+    />
+  ),
+};

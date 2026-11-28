@@ -1,6 +1,6 @@
 # 0003. Publish one project as a read-only demo
 
-- Status: Accepted
+- Status: Superseded by 0011
 - Date: 2026-11-18
 
 ## Problem

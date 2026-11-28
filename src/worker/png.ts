@@ -136,10 +136,35 @@ function toRgba(pixels: Uint8Array, { width, height, colorType }: PngHeader): Ui
   return out;
 }
 
+/** The header of a PNG that `decodePng` can read; throws with the reason when it cannot. */
+export function inspectPng(png: Uint8Array): PngHeader {
+  return readChunks(png).header;
+}
+
+const scanlineBytes = ({ width, height, colorType }: PngHeader) => (width * CHANNELS[colorType] + 1) * height;
+
+/** PNG data comes from CI, so a small file could otherwise inflate to more memory than a Worker has. */
+async function inflateAtMost(compressed: Uint8Array, maxBytes: number): Promise<Uint8Array> {
+  const source = new Response(compressed.slice()).body;
+  if (!source) throw new Error("Could not read the PNG data");
+  const reader = source.pipeThrough(new DecompressionStream("deflate")).getReader();
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  for (let read = await reader.read(); !read.done; read = await reader.read()) {
+    total += read.value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel();
+      throw new Error("The PNG holds more data than its header allows");
+    }
+    parts.push(read.value);
+  }
+  return concat(parts);
+}
+
 /** Reads the 8-bit, non-interlaced PNGs a browser writes, as RGBA. */
 export async function decodePng(png: Uint8Array): Promise<Rgba> {
   const { header, compressed } = readChunks(png);
-  const raw = await pipe(compressed, new DecompressionStream("deflate"));
+  const raw = await inflateAtMost(compressed, scanlineBytes(header));
   return { width: header.width, height: header.height, data: toRgba(unfilter(raw, header), header) };
 }
 

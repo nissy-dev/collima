@@ -8,6 +8,11 @@ import { dirname, join, relative, sep } from "node:path";
 import { parseArgs } from "node:util";
 
 const HELP = `Usage: vrt upload <storybook-dir> [options]
+       vrt upload-images <screenshots-dir> [options]
+
+upload sends a built Storybook, which collima captures. upload-images sends every .png under the
+directory, taken by your own tests, named by its path without .png (button/primary.png is button/primary).
+Each project accepts only the kind it was created for.
 
 Options (each falls back to the environment variable in brackets):
   --url <url>            URL of your collima deployment            [VRT_URL]
@@ -16,7 +21,7 @@ Options (each falls back to the environment variable in brackets):
   --commit <sha>         Commit being tested        (default: detected from CI or git)
   --pr <number>          Pull request number        (default: detected from GitHub Actions)
   --base-branch <name>   Branch to take baselines from (default: PR target, else project default)
-  --viewports <list>     Comma-separated widths in px, e.g. 375,1280  (default: 1280)
+  --viewports <list>     Comma-separated widths in px, e.g. 375,1280  (default: 1280; upload only)
   --no-wait              Exit as soon as the upload finishes
   --exit-zero-on-changes Exit 0 even when changes need review
   -h, --help             Show this help
@@ -166,6 +171,25 @@ async function listFiles(dir, ancestors) {
   return out;
 }
 
+function commandOf(positionals, values) {
+  const [command, dir = COMMANDS[command]?.defaultDir] = positionals;
+  const kind = COMMANDS[command];
+  if (!kind) fail(`Unknown command "${command}". Run vrt --help.`);
+  if (!dir) fail(`Pass the directory of your screenshots: vrt ${command} <dir>.`);
+  if (command === "upload-images" && values.viewports) {
+    fail("--viewports applies to Storybooks; your tests choose the size of their screenshots.");
+  }
+  return { kind, dir };
+}
+
+function deploymentOf(values) {
+  const url = (values.url || process.env.VRT_URL || "").replace(/\/$/, "");
+  const token = values.token || process.env.VRT_TOKEN;
+  if (!url) fail("Missing deployment URL. Pass --url or set VRT_URL.");
+  if (!token) fail("Missing project token. Pass --token or set VRT_TOKEN.");
+  return { url, token };
+}
+
 async function readOptions() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -186,20 +210,15 @@ async function readOptions() {
     console.log(HELP);
     process.exit(values.help ? 0 : 2);
   }
-  const [command, dir = "storybook-static"] = positionals;
-  if (command !== "upload") fail(`Unknown command "${command}". Run vrt --help.`);
-
-  const url = (values.url || process.env.VRT_URL || "").replace(/\/$/, "");
-  const token = values.token || process.env.VRT_TOKEN;
-  if (!url) fail("Missing deployment URL. Pass --url or set VRT_URL.");
-  if (!token) fail("Missing project token. Pass --token or set VRT_TOKEN.");
-  if (!(await stat(dir).catch(() => null))?.isDirectory()) {
-    fail(`"${dir}" is not a directory. Build your Storybook first (storybook build).`);
-  }
+  const { kind, dir } = commandOf(positionals, values);
+  const { url, token } = deploymentOf(values);
+  if (!(await stat(dir).catch(() => null))?.isDirectory())
+    fail(`"${dir}" is not a directory. ${kind.missingHint}`);
   return {
     url,
     token,
     dir,
+    kind,
     wait: !values["no-wait"],
     exitZeroOnChanges: Boolean(values["exit-zero-on-changes"]),
     meta: buildMeta(values),
@@ -288,17 +307,38 @@ function createClient(url, token) {
   };
 }
 
-async function describeFiles(dir) {
+async function describeFiles(dir, include = () => true) {
   const files = [];
   const byHash = new Map();
   for (const path of await listFiles(dir, parentsOf(await realpath(dir)))) {
+    const relativePath = relative(dir, path).split(sep).join("/");
+    if (!include(relativePath)) continue;
     const bytes = await readFile(path);
     const hash = createHash("sha256").update(bytes).digest("hex");
-    files.push({ path: relative(dir, path).split(sep).join("/"), hash, size: bytes.length });
+    files.push({ path: relativePath, hash, size: bytes.length });
     byHash.set(hash, path);
   }
   return { files, byHash };
 }
+
+const PNG_EXTENSION = /\.png$/i;
+
+const COMMANDS = {
+  upload: {
+    defaultDir: "storybook-static",
+    missingHint: "Build your Storybook first (storybook build).",
+    describe: (dir) => describeFiles(dir),
+    declare: (files) => ({ files }),
+  },
+  "upload-images": {
+    defaultDir: undefined,
+    missingHint: "Run the tests that write your screenshots first.",
+    describe: (dir) => describeFiles(dir, (path) => PNG_EXTENSION.test(path)),
+    declare: (files) => ({
+      images: files.map(({ path, hash, size }) => ({ name: path.replace(PNG_EXTENSION, ""), hash, size })),
+    }),
+  },
+};
 
 async function waitForResult(call, build, exitZeroOnChanges) {
   const started = Date.now();
@@ -333,10 +373,15 @@ async function main() {
   const options = await readOptions();
   const call = createClient(options.url, options.token);
 
-  const { files, byHash } = await describeFiles(options.dir);
+  const { files, byHash } = await options.kind.describe(options.dir);
   console.log(`Found ${files.length} files in ${options.dir}`);
+  if (files.length === 0) fail(`No files to upload in ${options.dir}.`);
 
-  const build = await call("POST", "/builds", { ...options.meta, files, uploadKey: randomUUID() });
+  const build = await call("POST", "/builds", {
+    ...options.meta,
+    ...options.kind.declare(files),
+    uploadKey: randomUUID(),
+  });
   console.log(`Build #${build.number}: uploading ${build.missing.length} new files`);
 
   const queue = [...build.missing];
