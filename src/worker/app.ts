@@ -33,7 +33,7 @@ import { bytesToStore, type Declaration, imageManifestOf } from "./images";
 import { browserMsToday, limits, reserveBuildToday, reserveUploadToday } from "./limits";
 import { MCP_TOKEN_PREFIX, mcp } from "./mcp";
 import { buildUrl, countSnapshots, isReviewable, reviewSnapshots } from "./pipeline";
-import { inspectPng } from "./png";
+import { decodePng } from "./png";
 import {
   captureToken,
   getManifest,
@@ -379,7 +379,11 @@ ci.post("/builds", async (c) => {
   });
 });
 
-function refuseImage(png: Uint8Array, maxImageBytes: number): { error: string; status: 400 | 413 } | null {
+/** Decodes the pixels, not only the header: an image that compare cannot read would fail every later build. */
+async function refuseImage(
+  png: Uint8Array,
+  maxImageBytes: number,
+): Promise<{ error: string; status: 400 | 413 } | null> {
   if (png.byteLength > maxImageBytes) {
     return {
       error: `The image is above the limit of ${maxImageBytes / 1024 / 1024} MB (MAX_IMAGE_MB).`,
@@ -387,7 +391,7 @@ function refuseImage(png: Uint8Array, maxImageBytes: number): { error: string; s
     };
   }
   try {
-    inspectPng(png);
+    await decodePng(png);
     return null;
   } catch (err) {
     return { error: `The image cannot be compared: ${(err as Error).message}`, status: 400 };
@@ -407,7 +411,7 @@ ci.put("/builds/:id/files/:hash", async (c) => {
   if (bytes.byteLength > MAX_FILE_BYTES) return c.json({ error: "File too large" }, 413);
   if ((await sha256Hex(bytes)) !== hash) return c.json({ error: "Hash mismatch" }, 400);
   if (c.var.project.capture === "images") {
-    const refused = refuseImage(new Uint8Array(bytes), limits(c.env).maxImageBytes);
+    const refused = await refuseImage(new Uint8Array(bytes), limits(c.env).maxImageBytes);
     if (refused) return c.json({ error: refused.error }, refused.status);
   }
   const stored = await c.env.DB.prepare("SELECT 1 FROM files WHERE project_id = ? AND hash = ?")

@@ -218,7 +218,7 @@ function finalizeByStatement(state: State, i: number): Step<State>[] {
   ];
 }
 
-/** An uploaded image was checked when CI sent it, and finalize waits for all of them, so none fails to render. */
+/** An uploaded image was decoded when CI sent it, and finalize waits for all of them, so none fails to render. */
 function outcomesOf(b: Build, images: boolean): readonly Outcome[] {
   const outcomes: Outcome[] = b.baseline === null ? ["new", "error"] : ["same", "changed", "error"];
   return images ? outcomes.filter((outcome) => outcome !== "error") : outcomes;

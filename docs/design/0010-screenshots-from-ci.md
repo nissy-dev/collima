@@ -80,9 +80,10 @@ New invariant: "a build of a project that uploads images never opens a browser".
 - **Untrusted input.** PNG bytes and names come from CI and are untrusted. No JavaScript from an
   images build runs anywhere, so the risks of uploaded Storybooks (`docs/threat-model.md`, T5 and T8
   through the browser) do not apply to it. In their place:
-  - A PNG is checked at upload: signature, header, 8-bit non-interlaced RGB(A) or grey, at most
-    `MAX_PNG_PIXELS`, and at most `MAX_IMAGE_MB`. A file that fails is refused with 400 before it is
-    stored or counted.
+  - A PNG is decoded at upload, pixels included: signature, header, 8-bit non-interlaced RGB(A) or
+    grey, at most `MAX_PNG_PIXELS`, at most `MAX_IMAGE_MB`, and data that inflates and unfilters to
+    exactly the size the header states. A file that fails is refused with 400 before it is stored or
+    counted, so an image that compare could not read never becomes a baseline.
   - Decoding inflates at most the bytes the header allows (`(width x channels + 1) x height`) and
     fails beyond that, so a deflate bomb cannot exhaust the Worker's memory at compare.
   - Names are 1 to 1000 characters, without control characters, unique within the build, and reach

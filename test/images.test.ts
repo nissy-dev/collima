@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { CAPTURE_BATCH } from "../src/worker/pipeline";
 import { encodePng, writePng } from "../src/worker/png";
 import { sha256Hex } from "../src/worker/util";
 import { fake, installFakeCapture } from "./fake-capture";
@@ -51,6 +52,20 @@ const declare = (auth: string, body: Record<string, unknown>) =>
     token: auth,
     body: { branch: "feature", commit: "0123456789abcdef", ...body },
   });
+
+/** The same image, `size` bytes long: an ancillary chunk before IEND, which decoders skip. */
+function withPadding(png: Uint8Array, size: number): Uint8Array {
+  const IEND_BYTES = 12;
+  const CHUNK_OVERHEAD = 12;
+  const body = size - png.byteLength - CHUNK_OVERHEAD;
+  const padded = new Uint8Array(size);
+  padded.set(png.subarray(0, png.byteLength - IEND_BYTES));
+  const at = png.byteLength - IEND_BYTES;
+  new DataView(padded.buffer).setUint32(at, body);
+  padded.set([0x7a, 0x50, 0x61, 0x64], at + 4);
+  padded.set(png.subarray(png.byteLength - IEND_BYTES), size - IEND_BYTES);
+  return padded;
+}
 
 async function imageEntry(name: string, png: Uint8Array) {
   return { name, hash: await sha256Hex(png), size: png.byteLength };
@@ -132,6 +147,27 @@ describe("projects that take screenshots in CI", () => {
     expect(fake.browsers).toBe(0);
   });
 
+  it("refuse a PNG whose header is fine but whose pixels cannot be read, so it never becomes a baseline", async () => {
+    const truncated = await writePng({ width: 2, height: 2, colorType: 0 }, Uint8Array.of(0, 1, 2));
+    const unknownFilter = await writePng({ width: 1, height: 1, colorType: 0 }, Uint8Array.of(5, 0));
+    for (const [png, reason] of [
+      [truncated, "truncated"],
+      [unknownFilter, "Unknown PNG filter"],
+    ] as const) {
+      const entry = await imageEntry("home", png);
+      const { id } = (await (await declare(token, { images: [entry] })).json()) as Json;
+      const put = await call(t, `/api/ci/builds/${id}/files/${entry.hash}`, {
+        method: "PUT",
+        token,
+        raw: png,
+      });
+      expect(put.status).toBe(400);
+      expect(await put.text()).toContain(reason);
+    }
+    const stored = await t.env.DB.prepare("SELECT COUNT(*) AS n FROM files").first<{ n: number }>();
+    expect(stored?.n).toBe(0);
+  });
+
   it("refuse a file that is not a PNG they can compare, or that is too large, before storing it", async () => {
     t.env.MAX_IMAGE_MB = "1";
     const notPng = new TextEncoder().encode("<svg></svg>");
@@ -199,6 +235,43 @@ describe("projects that take screenshots in CI", () => {
     expect(finalized.status).toBe(413);
     expect(await finalized.text()).toContain("MAX_BUILD_MB");
     expect(t.startedWorkflows).toEqual([]);
+  });
+
+  it.each([
+    ["accept a build exactly at", 0, 200],
+    ["refuse a build one byte above", 1, 413],
+  ])("%s MAX_BUILD_MB, counting each name", async (_case, extra, status) => {
+    t.env.MAX_BUILD_MB = "1";
+    const png = withPadding(WHITE, 512 * 1024 + extra);
+    const hash = await sha256Hex(png);
+    const declared = await declare(token, {
+      images: [
+        { name: "a", hash, size: 1 },
+        { name: "b", hash, size: 1 },
+      ],
+    });
+    const { id } = (await declared.json()) as Json;
+    const put = await call(t, `/api/ci/builds/${id}/files/${hash}`, { method: "PUT", token, raw: png });
+    expect(put.status).toBe(200);
+
+    const finalized = await call(t, `/api/ci/builds/${id}/finalize`, { method: "POST", token });
+    expect(finalized.status).toBe(status);
+  });
+
+  it("store more images than one step takes, over several steps", async () => {
+    const images = Object.fromEntries(
+      await Promise.all(
+        Array.from({ length: CAPTURE_BATCH + 2 }, async (_, i) => [
+          `many/${String(i).padStart(3, "0")}`,
+          await solid(4, 4, [i, 0, 0]),
+        ]),
+      ),
+    );
+    const { id, steps } = await imagesBuild(images, "feature");
+    expect(steps.filter((s) => s.startsWith("store"))).toEqual(["store #0", "store #1"]);
+    const result = await detail(t, cookie, id);
+    expect(result.snapshots).toHaveLength(CAPTURE_BATCH + 2);
+    expect(new Set(result.snapshots.map((s: Json) => s.status))).toEqual(new Set(["new"]));
   });
 
   it("refuse a name declared twice and more images than MAX_SNAPSHOTS_PER_BUILD", async () => {

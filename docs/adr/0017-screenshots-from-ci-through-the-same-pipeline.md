@@ -35,8 +35,10 @@ paths to file hashes; everything after the manifest is the pipeline that exists.
   read it unchanged.
 - **Upload.** `PUT /api/ci/builds/:id/files/:hash` stores a PNG at `files/<projectId>/<hash>` with
   the same reservations against `MAX_BUILD_MB` and `UPLOAD_MB_PER_DAY`. For an images project it
-  first runs `inspectPng` and answers 400 with the reason if `decodePng` could not read the file,
-  and 413 above `MAX_IMAGE_MB`. An image the project already has is neither stored nor counted.
+  first runs `decodePng` on the whole file and answers 400 with the reason if it cannot read the
+  pixels, and 413 above `MAX_IMAGE_MB`. Checking the header alone was not enough: a truncated PNG
+  with a valid header became a baseline unread, since a new snapshot is not decoded, and then failed
+  the compare step of every later build that changed it. An image the project already has is neither stored nor counted.
   Finalize sums the stored size of every name's image (`bytesToStore`), since the store step copies
   an image once per name, and refuses above `MAX_BUILD_MB`.
 - **Workflow.** `runCapture` reads the project's kind before its first step; it may read it outside
@@ -88,7 +90,7 @@ paths to file hashes; everything after the manifest is the pipeline that exists.
 ## Enforced by
 
 - `migrations/0011_capture_kind.sql` — the check constraint and the trigger that refuses a change
-- `test/images.test.ts` — each kind refuses the other's declaration; `inspectPng`, names and
+- `test/images.test.ts` — each kind refuses the other's declaration; readable pixels, names and
   `MAX_IMAGE_MB` are checked before storing; an images build finishes without opening a browser;
   Storybook links are refused or left out for it
 - `test/png.test.ts` — decoding fails past the header's size instead of inflating further
