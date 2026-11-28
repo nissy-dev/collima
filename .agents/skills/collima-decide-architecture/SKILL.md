@@ -22,7 +22,7 @@ description: Settles the types, function signatures and module boundaries of a c
 5. **ADR.** Copy `docs/adr/0000-template.md` to the next number, fill every section, list it in
    `docs/README.md`. If it replaces a decision, set the old ADR to `Superseded by NNNN`.
 6. **Check.** `pnpm typecheck` passes on the sketch, and
-   `pnpm exec vitest run --project node test/node/docs.test.mjs`.
+   `pnpm test:node test/node/docs.test.mjs`.
 
 ## Scrap the sketch when it is wrong
 

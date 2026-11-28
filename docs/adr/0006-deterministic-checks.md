@@ -44,4 +44,4 @@ checks them on every change. Locally, `aqua install` is needed for the tools out
 - `cccc.toml` — complexity limits
 - `aqua.yaml` and `aqua-checksums.json` — pinned tools
 - `pnpm-workspace.yaml` — the 7-day minimum release age
-- `.github/workflows/ci.yml` — runs the two halves of `pnpm verify` as parallel jobs: `pnpm verify:static` and `pnpm test`
+- `.github/workflows/ci.yml` — runs `pnpm verify` as parallel jobs: `pnpm verify:static`, and one job per Vitest project (`pnpm test:model`, `test:replay`, `test:worker`, `test:node`)

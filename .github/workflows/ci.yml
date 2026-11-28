@@ -36,10 +36,15 @@ jobs:
       - run: pnpm verify:static
 
   test:
-    name: Test
+    name: Test (${{ matrix.suite }})
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # The projects of vitest.config.ts, one script each.
+        suite: [model, replay, worker, node]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,7 +57,9 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test
+      - run: pnpm run "test:$SUITE"
+        env:
+          SUITE: ${{ matrix.suite }}
 
   vrt:
     name: Visual tests of the review UI

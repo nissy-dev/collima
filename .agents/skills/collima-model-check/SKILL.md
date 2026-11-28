@@ -33,8 +33,8 @@ against the real Worker and compare the database with the model after each step.
 ## Run
 
 ```sh
-pnpm exec vitest run --project node spec     # the models and the checker
-pnpm exec vitest run test/state-map.test.ts  # the replay against the Worker
+pnpm test:model                              # the models and the checker
+pnpm test:replay                             # every transition replayed against the Worker
 ```
 
 ## When a check fails after a code change

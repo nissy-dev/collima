@@ -18,7 +18,7 @@ the Worker to.
    row fails `test/features.test.ts`, so do this before the route exists.
 3. **States.** If the change adds a state, a step or an actor's action, change the model in `spec/`
    now and add the invariants it must keep (`collima-model-check`). Run
-   `pnpm exec vitest run --project node spec` and read the shortest trace of any violation: it is a
+   `pnpm test:model` and read the shortest trace of any violation: it is a
    design bug, found before any code exists.
 4. **Design doc.** Copy `docs/design/0000-template.md` to the next number and fill every section.
    - Security: who can call each new route or tool, which secrets and untrusted input are
@@ -28,7 +28,7 @@ the Worker to.
    - Verification: the checks that will prove it, as file paths (they may not exist yet; they must
      by the end of the change).
    - Add it to the index in `docs/README.md`.
-5. **Check.** `pnpm exec vitest run --project node test/node/docs.test.mjs spec`.
+5. **Check.** `pnpm test:model && pnpm test:node test/node/docs.test.mjs`.
 
 Set the status to `Accepted` when the design is settled, and `Implemented` in the change that
 ships it.

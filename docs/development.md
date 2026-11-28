@@ -23,7 +23,14 @@ Dependencies are pinned to exact versions, and only versions that have been publ
 
 ## Tests
 
-`pnpm test` needs no Cloudflare account and no browser.
+`pnpm test` needs no Cloudflare account and no browser. It runs four kinds of tests, the projects of `vitest.config.ts`, which `pnpm test:<project>` runs alone and CI runs as parallel jobs:
+
+| project  | what it checks                                                                                    | where it runs |
+| -------- | ------------------------------------------------------------------------------------------------- | ------------- |
+| `model`  | The state models in `spec/` keep their invariants (the design, without code)                      | Node          |
+| `replay` | Every transition of those models, replayed against the Worker, gives the state the model predicts | workerd       |
+| `worker` | The Worker's routes, pipeline, retention, authentication, MCP and modules                         | workerd       |
+| `node`   | The web UI's logic, the CLI, the deploy and e2e scripts, and the repository's files               | Node          |
 
 - The Worker's tests (`test/*.test.ts`) run inside the Workers runtime with [`@cloudflare/vitest-plugin`](https://developers.cloudflare.com/workers/testing/vitest-integration/), against local D1 and R2 with the migrations applied. They cover the API, the pipeline, retention, authentication and MCP. Only the browser is replaced: each story "renders" the PNG a test registers for it.
 - Most pipeline tests drive the steps themselves so that they can change the configuration per test; `test/workflow.test.ts` lets the local Workflows engine run the workflow, started through the API as in production.
