@@ -62,15 +62,23 @@ function commentBody(project: ProjectRow, build: BuildRow, counts: Counts, url: 
     .filter(([, n]) => (n as number) > 0)
     .map(([label, n]) => `| ${label} | ${n} |`)
     .join("\n");
+  const failed = build.status === "failed";
   return [
     marker,
     `### ${icon ?? "⏳"} Visual tests — ${project.name}`,
     "",
-    `**${text}** · [Review build #${build.number}](${url}) · \`${build.commit_sha.slice(0, 7)}\``,
+    `**${failed ? "Build failed" : text}** · [Review build #${build.number}](${url}) · \`${build.commit_sha.slice(0, 7)}\``,
     "",
+    failed ? `${asCode(text)}\n` : "",
     rows ? `| | Snapshots |\n|---|---:|\n${rows}` : "",
   ].join("\n");
 }
+
+/**
+ * A failed build's reason can quote uploaded text, such as a story id. Inside a code span GitHub renders
+ * no link, mention, image or HTML from it.
+ */
+const asCode = (text: string) => `\`${text.replace(/[`\r\n]/g, " ")}\``;
 
 export async function reportToGitHub(
   env: Env,

@@ -143,28 +143,55 @@ export function inspectPng(png: Uint8Array): PngHeader {
 
 const scanlineBytes = ({ width, height, colorType }: PngHeader) => (width * CHANNELS[colorType] + 1) * height;
 
-/** PNG data comes from CI, so a small file could otherwise inflate to more memory than a Worker has. */
-async function inflateAtMost(compressed: Uint8Array, maxBytes: number): Promise<Uint8Array> {
+/**
+ * Calls `use` with each piece of the inflated data and the offset it starts at. PNG data comes from CI,
+ * so a small file could otherwise inflate to more memory than a Worker has.
+ */
+async function inflateAtMost(
+  compressed: Uint8Array,
+  maxBytes: number,
+  use: (piece: Uint8Array, offset: number) => void,
+): Promise<number> {
   const source = new Response(compressed.slice()).body;
   if (!source) throw new Error("Could not read the PNG data");
   const reader = source.pipeThrough(new DecompressionStream("deflate")).getReader();
-  const parts: Uint8Array[] = [];
   let total = 0;
   for (let read = await reader.read(); !read.done; read = await reader.read()) {
-    total += read.value.byteLength;
-    if (total > maxBytes) {
+    if (total + read.value.byteLength > maxBytes) {
       await reader.cancel();
       throw new Error("The PNG holds more data than its header allows");
     }
-    parts.push(read.value);
+    use(read.value, total);
+    total += read.value.byteLength;
   }
-  return concat(parts);
+  return total;
+}
+
+/**
+ * Refuses what `decodePng` refuses, without holding the pixels: an upload is checked while it is
+ * answered, where decoding a tall image would use more memory than a Worker has.
+ */
+export async function checkPng(png: Uint8Array): Promise<PngHeader> {
+  const { header, compressed } = readChunks(png);
+  const rowBytes = header.width * CHANNELS[header.colorType] + 1;
+  const total = await inflateAtMost(compressed, scanlineBytes(header), (piece, offset) => {
+    const firstRowStart = (rowBytes - (offset % rowBytes)) % rowBytes;
+    for (let at = firstRowStart; at < piece.length; at += rowBytes) {
+      if (!PREDICTORS[piece[at] ?? -1]) {
+        throw new Error(`Unknown PNG filter on row ${(offset + at) / rowBytes}`);
+      }
+    }
+  });
+  if (total < scanlineBytes(header)) throw new Error("The PNG data is truncated");
+  return header;
 }
 
 /** Reads the 8-bit, non-interlaced PNGs a browser writes, as RGBA. */
 export async function decodePng(png: Uint8Array): Promise<Rgba> {
   const { header, compressed } = readChunks(png);
-  const raw = await inflateAtMost(compressed, scanlineBytes(header));
+  const parts: Uint8Array[] = [];
+  await inflateAtMost(compressed, scanlineBytes(header), (piece) => parts.push(piece));
+  const raw = concat(parts);
   return { width: header.width, height: header.height, data: toRgba(unfilter(raw, header), header) };
 }
 

@@ -80,7 +80,7 @@ New invariant: "a build of a project that uploads images never opens a browser".
 - **Untrusted input.** PNG bytes and names come from CI and are untrusted. No JavaScript from an
   images build runs anywhere, so the risks of uploaded Storybooks (`docs/threat-model.md`, T5 and T8
   through the browser) do not apply to it. In their place:
-  - A PNG is decoded at upload, pixels included: signature, header, 8-bit non-interlaced RGB(A) or
+  - A PNG is read at upload, data included but without holding the pixels in memory: signature, header, 8-bit non-interlaced RGB(A) or
     grey, at most `MAX_PNG_PIXELS`, at most `MAX_IMAGE_MB`, and data that inflates and unfilters to
     exactly the size the header states. A file that fails is refused with 400 before it is stored or
     counted, so an image that compare could not read never becomes a baseline.
@@ -114,7 +114,7 @@ by the limits that already bound uploads:
 
 - `spec/build-lifecycle.test.ts` — "2 builds of a project that uploads images" keeps every invariant,
   including that it never opens a browser.
-- `test/state-map.test.ts` — the images world replays against the Worker.
+- `test/state-map-images.test.ts` — the images world replays against the Worker.
 - `test/images.test.ts` — project kind chosen at creation and refused on update; each kind refuses the
   other's declaration; names, PNG validation and `MAX_IMAGE_MB` before storing; an images build
   stores, compares and finishes without opening a browser; no Storybook link for it in the API, the

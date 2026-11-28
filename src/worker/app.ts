@@ -33,7 +33,7 @@ import { bytesToStore, type Declaration, imageManifestOf } from "./images";
 import { browserMsToday, limits, reserveBuildToday, reserveUploadToday } from "./limits";
 import { MCP_TOKEN_PREFIX, mcp } from "./mcp";
 import { buildUrl, countSnapshots, isReviewable, reviewSnapshots } from "./pipeline";
-import { decodePng } from "./png";
+import { checkPng } from "./png";
 import {
   captureToken,
   getManifest,
@@ -379,7 +379,7 @@ ci.post("/builds", async (c) => {
   });
 });
 
-/** Decodes the pixels, not only the header: an image that compare cannot read would fail every later build. */
+/** Reads the data, not only the header: an image that compare cannot read would fail every later build. */
 async function refuseImage(
   png: Uint8Array,
   maxImageBytes: number,
@@ -391,7 +391,7 @@ async function refuseImage(
     };
   }
   try {
-    await decodePng(png);
+    await checkPng(png);
     return null;
   } catch (err) {
     return { error: `The image cannot be compared: ${(err as Error).message}`, status: 400 };

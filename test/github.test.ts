@@ -203,3 +203,34 @@ describe("reportToGitHub", () => {
     ).resolves.toBeUndefined();
   });
 });
+
+describe("a failed build's reason in the pull request comment", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("is shown as code, since it can quote a story id that the pull request's author chose", async () => {
+    const bodies: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        if (init.method === "GET") return Response.json([]);
+        bodies.push((JSON.parse(init.body as string) as { body?: string }).body ?? "");
+        return Response.json({}, { status: 201 });
+      }),
+    );
+    const error =
+      "The story [approve](https://evil.example) @acme/admins <img src=x> `x`\n# big in index.json needs a title";
+    await reportToGitHub(env, project, buildRow({ status: "failed", pr_number: 7, error }), counts(), URL_);
+
+    const comment = bodies.find((body) => body.includes("<!-- collima:demo -->")) ?? "";
+    expect(comment).toContain("**Build failed**");
+    expect(comment).toContain(
+      "`The story [approve](https://evil.example) @acme/admins <img src=x>  x  # big in index.json needs a title`",
+    );
+    const outsideCode = comment.replace(/`[^`]*`/g, "");
+    expect(outsideCode).not.toContain("evil.example");
+    expect(outsideCode).not.toContain("@acme");
+    expect(outsideCode).not.toContain("<img");
+  });
+});

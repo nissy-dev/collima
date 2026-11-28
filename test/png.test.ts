@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodePng, encodePng, inspectPng, MAX_PNG_PIXELS, writePng } from "../src/worker/png";
+import { checkPng, decodePng, encodePng, inspectPng, MAX_PNG_PIXELS, writePng } from "../src/worker/png";
 import { sha256Hex } from "../src/worker/util";
 import screenshotUrl from "./fixtures/chrome-screenshot.png?inline";
 
@@ -79,5 +79,43 @@ describe("PNG", () => {
     await expect(decodePng(unknownFilter)).rejects.toThrow("Unknown PNG filter");
     const truncated = await writePng({ width: 2, height: 2, colorType: 0 }, Uint8Array.of(0, 1, 2));
     await expect(decodePng(truncated)).rejects.toThrow("truncated");
+  });
+});
+
+describe("checkPng, which reads a PNG without holding its pixels", () => {
+  const WIDTH = 600;
+  const HEIGHT = 400;
+  const ROW = WIDTH * 4 + 1;
+
+  /** Noise, so that the data inflates in many pieces and a row starts inside one. */
+  function scanlines(rows = HEIGHT): Uint8Array {
+    const out = new Uint8Array(ROW * rows);
+    let seed = 1;
+    for (let i = 0; i < out.length; i++) {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      out[i] = i % ROW === 0 ? 0 : seed >> 16;
+    }
+    return out;
+  }
+  const header = { width: WIDTH, height: HEIGHT, colorType: 6 } as const;
+
+  it("accepts what decodePng reads, and returns its header", async () => {
+    const png = await writePng(header, scanlines());
+    expect(await checkPng(png)).toEqual(header);
+    await expect(decodePng(png)).resolves.toMatchObject({ width: WIDTH, height: HEIGHT });
+  });
+
+  it("refuses what decodePng refuses: a bad header, missing rows, extra data and an unknown filter", async () => {
+    await expect(checkPng(Uint8Array.of(1, 2, 3))).rejects.toThrow("Not a PNG");
+    await expect(checkPng(await writePng(header, scanlines(HEIGHT - 1)))).rejects.toThrow("truncated");
+    await expect(checkPng(await writePng(header, scanlines(HEIGHT + 1)))).rejects.toThrow(
+      "more data than its header allows",
+    );
+    const lastRow = HEIGHT - 1;
+    const badFilter = scanlines();
+    badFilter[lastRow * ROW] = 5;
+    const png = await writePng(header, badFilter);
+    await expect(checkPng(png)).rejects.toThrow(`Unknown PNG filter on row ${lastRow}`);
+    await expect(decodePng(png)).rejects.toThrow(`Unknown PNG filter on row ${lastRow}`);
   });
 });

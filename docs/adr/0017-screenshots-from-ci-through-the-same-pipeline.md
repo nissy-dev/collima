@@ -35,7 +35,7 @@ paths to file hashes; everything after the manifest is the pipeline that exists.
   read it unchanged.
 - **Upload.** `PUT /api/ci/builds/:id/files/:hash` stores a PNG at `files/<projectId>/<hash>` with
   the same reservations against `MAX_BUILD_MB` and `UPLOAD_MB_PER_DAY`. For an images project it
-  first runs `decodePng` on the whole file and answers 400 with the reason if it cannot read the
+  first runs `checkPng`, which inflates the whole file piece by piece without holding the pixels (decoding a tall image while answering a request would use more memory than a Worker has), and answers 400 with the reason if `decodePng` could not read the
   pixels, and 413 above `MAX_IMAGE_MB`. Checking the header alone was not enough: a truncated PNG
   with a valid header became a baseline unread, since a new snapshot is not decoded, and then failed
   the compare step of every later build that changed it. An image the project already has is neither stored nor counted.
@@ -95,5 +95,5 @@ paths to file hashes; everything after the manifest is the pipeline that exists.
   Storybook links are refused or left out for it
 - `test/png.test.ts` — decoding fails past the header's size instead of inflating further
 - `spec/build-lifecycle.ts` — "a build of a project that uploads images never opens a browser"
-- `test/state-map.test.ts` — the images world replays against the Worker
+- `test/state-map-images.test.ts` — the images world replays against the Worker
 - `test/node/cli.test.mjs` — `vrt upload-images` declares names by path and sends missing hashes
