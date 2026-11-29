@@ -9,6 +9,7 @@ import {
   copyRemovedBatch,
   markRemoved,
   planSnapshots,
+  reviewSnapshots,
   STORY_TIMEOUT_MS,
   settleBuild,
 } from "../src/worker/pipeline";
@@ -280,11 +281,14 @@ describe("review", () => {
     }
   });
 
-  it("leaves the pull request comment to the newest build when an older one is reviewed", async () => {
+  it("leaves the pull request comment to the newest build when an older one on another branch is reviewed", async () => {
     render({ "a--a": RED });
     const older = await build(t, token, versionedStorybook("3", ["a--a"]), { branch: "feature", pr: 5 });
     render({ "a--a": WHITE });
-    await build(t, token, versionedStorybook("4", ["a--a"]), { branch: "feature", pr: 5 });
+    await build(t, token, versionedStorybook("4", ["a--a"]), {
+      branch: "gh-readonly-queue/main/pr-5-abc1234",
+      pr: 5,
+    });
     await t.env.DB.prepare("UPDATE projects SET repo = ?").bind("acme/app").run();
     t.env.GITHUB_TOKEN = "ghp_test";
     const requests: string[] = [];
@@ -361,6 +365,56 @@ describe("review", () => {
       body: { review: "accepted" },
     });
     expect(anonymous.status).toBe(401);
+  });
+
+  it("refuses a review of a build once CI finalized a newer one on its branch", async () => {
+    const newer = await build(t, token, versionedStorybook("3", ["a--a", "b--b", "c--c"]), {
+      branch: "feature",
+    });
+
+    const res = await call(t, `/api/builds/${id}/review`, {
+      method: "POST",
+      cookie,
+      body: { review: "accepted" },
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "Build #3 is newer on this branch: review that one" });
+    const older = await detail(t, cookie, id);
+    expect(older.build.status).toBe("pending");
+    expect(older.newerBuild).toEqual({ id: newer, number: 3 });
+    expect(older.snapshots.map((s: Json) => s.review)).toEqual([null, null, null]);
+
+    expect((await detail(t, cookie, newer)).newerBuild).toBeNull();
+    expect(await review(newer, { review: "accepted" })).toEqual({ status: "accepted" });
+  });
+
+  it("writes no verdict on a build that a newer one replaced while the review was on its way", async () => {
+    await build(t, token, versionedStorybook("3", ["a--a", "b--b", "c--c"]), { branch: "feature" });
+
+    const settled = await reviewSnapshots(t.env, id, { review: "accepted", reviewer: "reviewer" });
+
+    expect(settled.status).toBe("pending");
+    expect((await detail(t, cookie, id)).snapshots.map((s: Json) => s.review)).toEqual([null, null, null]);
+  });
+
+  it("keeps a build reviewable while the newer builds are on another branch or were never finalized", async () => {
+    await build(t, token, versionedStorybook("3", ["a--a"]), { branch: "other" });
+    const unfinished = await call(t, "/api/ci/builds", {
+      method: "POST",
+      token,
+      body: {
+        branch: "feature",
+        commit: "c".repeat(40),
+        files: [
+          { path: "index.json", hash: "1".repeat(64), size: 1 },
+          { path: "iframe.html", hash: "2".repeat(64), size: 1 },
+        ],
+      },
+    });
+    expect(unfinished.status).toBe(200);
+
+    expect((await detail(t, cookie, id)).newerBuild).toBeNull();
+    expect(await review(id, { review: "accepted" })).toEqual({ status: "accepted" });
   });
 
   it("refuses to review a build that is still running", async () => {

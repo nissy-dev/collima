@@ -3,6 +3,7 @@ import { Link } from "wouter";
 import {
   api,
   type BuildDetail,
+  type BuildStatus,
   buildPath,
   type ImageKind,
   imagePath,
@@ -81,6 +82,12 @@ function Progress({ done, total }: { done: number; total: number }) {
 type ReviewAction = (target: ReviewTarget, value: Review) => Promise<void>;
 
 /** A failure stays until a review of the same snapshots is saved, so that moving on does not hide it. */
+const confirmAcceptAll = (unreviewed: number) =>
+  unreviewed === 1 ||
+  confirm(
+    `Accept all ${unreviewed} changes nobody has reviewed? To undo this, each one is changed back by hand.`,
+  );
+
 function useReview(id: string, reload: () => Promise<unknown>, data: BuildDetail | null) {
   const [failures, setFailures] = useState<ReviewFailures>(new Map());
   const [reason, setReason] = useState("");
@@ -126,7 +133,7 @@ function BuildHead({
       />
       <PageHead
         title={`Build #${build.number}`}
-        status={<StatusChip status={build.status} />}
+        status={<StatusChip status={build.status} outdated={Boolean(data.newerBuild)} />}
         detail={
           <Muted as="p">
             {build.branch} at {build.commit.slice(0, 7)}, {timeAgo(build.createdAt)}.{" "}
@@ -141,7 +148,12 @@ function BuildHead({
               </ButtonLink>
             )}
             {reviewable && counts.unreviewed > 0 && (
-              <Button variant="accept" onClick={() => review({ label: "Accept all" }, "accepted")}>
+              <Button
+                variant="accept"
+                onClick={() => {
+                  if (confirmAcceptAll(counts.unreviewed)) review({ label: "Accept all" }, "accepted");
+                }}
+              >
                 Accept all {counts.unreviewed} remaining
               </Button>
             )}
@@ -152,7 +164,28 @@ function BuildHead({
   );
 }
 
-function BuildNotes({ data, actionError }: { data: BuildDetail; actionError: string | null }) {
+const REVIEWED_STATUSES: BuildStatus[] = ["pending", "accepted", "rejected"];
+
+function NewerBuildNote({ data, readOnly }: { data: BuildDetail; readOnly: boolean }) {
+  const { build, newerBuild } = data;
+  if (!newerBuild || !REVIEWED_STATUSES.includes(build.status)) return null;
+  return (
+    <Lede>
+      <Link href={`/builds/${newerBuild.id}`}>Build #{newerBuild.number}</Link> is newer on this branch
+      {readOnly ? "." : ", so this one can no longer be reviewed."}
+    </Lede>
+  );
+}
+
+function BuildNotes({
+  data,
+  readOnly,
+  actionError,
+}: {
+  data: BuildDetail;
+  readOnly: boolean;
+  actionError: string | null;
+}) {
   const { build, counts, snapshots } = data;
   const running = inProgress(build.status);
   const done = snapshots.filter((s) => s.status !== "queued").length;
@@ -160,6 +193,7 @@ function BuildNotes({ data, actionError }: { data: BuildDetail; actionError: str
     <>
       {build.error && <ErrorNote>{build.error}</ErrorNote>}
       {actionError && <ErrorNote>{actionError}</ErrorNote>}
+      <NewerBuildNote data={data} readOnly={readOnly} />
       {running && <Progress done={done} total={snapshots.length} />}
       {!running && build.status === "passed" && <Lede>{passedSummary(counts)}</Lede>}
     </>
@@ -239,7 +273,7 @@ export function BuildPage({ id, readOnly = false }: { id: string; readOnly?: boo
   }
   if (!data) return null;
   const { build } = data;
-  const reviewable = !readOnly && ["pending", "accepted", "rejected"].includes(build.status);
+  const reviewable = !readOnly && !data.newerBuild && REVIEWED_STATUSES.includes(build.status);
   const open = viewer.snapshot;
   const notice = actionError ?? (error ? `Could not refresh this build: ${error.message}` : null);
   const imageUrl = (snapshotId: number, kind: ImageKind) => imagePath(build.id, snapshotId, kind, readOnly);
@@ -251,7 +285,7 @@ export function BuildPage({ id, readOnly = false }: { id: string; readOnly?: boo
   return (
     <Page>
       <BuildHead data={data} readOnly={readOnly} reviewable={reviewable} review={review} />
-      <BuildNotes data={data} actionError={notice} />
+      <BuildNotes data={data} readOnly={readOnly} actionError={notice} />
 
       <SnapshotFilters filter={filter} />
 

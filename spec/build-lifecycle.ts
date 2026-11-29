@@ -38,7 +38,8 @@ export type Outcome = "same" | "changed" | "new" | "error";
 /**
  * One build with a single story; `terminating`: a newer finalize is about to stop its workflow;
  * `gaveUp`: the workflow stopped on its own, for example when the day's browser budget ran out;
- * `browserUsed`: a capture step opened a browser for it.
+ * `browserUsed`: a capture step opened a browser for it; `lateVerdict`: a reviewer changed its verdict
+ * after CI finalized a newer build.
  */
 export interface Build {
   status: Status;
@@ -50,6 +51,7 @@ export interface Build {
   superseded: boolean;
   gaveUp: boolean;
   browserUsed: boolean;
+  lateVerdict: boolean;
   baseline: number | null;
   candidate: number | null;
   outcome: "none" | Outcome;
@@ -75,6 +77,7 @@ export type Op =
  * `idempotentSteps: false` and `atomicSettle: false` model the code before those fixes.
  * `defaultBranch`: the builds are pushes to the default branch, whose changes are accepted when they finish.
  * `images`: the project uploads screenshots taken in CI, which the capture step stores without a browser.
+ * `reviewLatestOnly: false` models the code before only the newest build of a branch could be reviewed.
  */
 export interface Options {
   builds?: number;
@@ -86,6 +89,7 @@ export interface Options {
   atomicSettle?: boolean;
   defaultBranch?: boolean;
   images?: boolean;
+  reviewLatestOnly?: boolean;
 }
 
 const IN_PROGRESS: Status[] = ["capturing", "comparing"];
@@ -103,6 +107,7 @@ const EMPTY: Build = {
   superseded: false,
   gaveUp: false,
   browserUsed: false,
+  lateVerdict: false,
   baseline: null,
   candidate: null,
   outcome: "none",
@@ -249,6 +254,7 @@ interface Rules {
   atomicSettle: boolean;
   defaultBranch: boolean;
   images: boolean;
+  reviewLatestOnly: boolean;
 }
 
 type WorkflowOp = "plan" | "baseline" | "finish" | "fail";
@@ -356,15 +362,30 @@ const VERDICTS: [Verdict, string][] = [
   [null, "undo the verdict on"],
 ];
 
-function reviewerSteps(state: State, i: number): Step<State>[] {
+/** CI finalized a later build of the branch: that one shows what the branch looks like now. */
+const replaced = (builds: Build[], i: number) =>
+  builds.some((later, j) => j > i && later.status !== "none" && later.status !== "uploading");
+
+/** The builds a reviewer may give a verdict, and the build with a verdict written now. */
+function verdictsOn(state: State, i: number, rules: Rules): [Verdict, string, Build][] {
   const b = state.builds[i] as Build;
-  if (!REVIEWABLE.includes(b.status)) return [];
-  return VERDICTS.filter(([verdict]) => verdict !== b.review).map(([verdict, verb]) =>
-    step(state, "Reviewer", `${verb} build ${i}`, { type: "review", build: i, verdict }, (builds) => {
-      builds[i] = withStatus({ ...b, review: verdict }, settledStatus({ ...b, review: verdict }));
-    }),
-  );
+  const late = replaced(state.builds, i);
+  if (!REVIEWABLE.includes(b.status) || (late && rules.reviewLatestOnly)) return [];
+  return VERDICTS.filter(([verdict]) => verdict !== b.review).map(([verdict, verb]) => [
+    verdict,
+    verb,
+    { ...b, review: verdict, lateVerdict: b.lateVerdict || late },
+  ]);
 }
+
+const reviewerSteps =
+  (rules: Rules) =>
+  (state: State, i: number): Step<State>[] =>
+    verdictsOn(state, i, rules).map(([verdict, verb, reviewed]) =>
+      step(state, "Reviewer", `${verb} build ${i}`, { type: "review", build: i, verdict }, (builds) => {
+        builds[i] = withStatus(reviewed, settledStatus(reviewed));
+      }),
+    );
 
 function withRequest(build: Build, r: number, request: ReviewRequest): Build {
   return { ...build, reviewers: build.reviewers.map((old, k) => (k === r ? request : old)) };
@@ -388,24 +409,25 @@ function settleStatement(b: Build, r: number, atomic: boolean): [string, Build] 
   return ["write the counted status of", withRequest(writeCounted(b, request.counted as Status), r, IDLE)];
 }
 
-function reviewStatement(state: State, i: number, r: number, atomic: boolean): Step<State>[] {
+function reviewStatement(state: State, i: number, r: number, rules: Rules): Step<State>[] {
   const b = state.builds[i] as Build;
   const say = (what: string, after: Build) =>
     step(state, `Reviewer ${r}`, `${what} build ${i}`, undefined, (builds) => {
       builds[i] = after;
     });
-  if ((b.reviewers[r] as ReviewRequest).phase !== "idle") return [say(...settleStatement(b, r, atomic))];
-  if (!REVIEWABLE.includes(b.status)) return [];
-  return VERDICTS.filter(([verdict]) => verdict !== b.review).map(([verdict, verb]) =>
-    say(`${verb}`, withRequest({ ...b, review: verdict }, r, { phase: "written", counted: null })),
+  if ((b.reviewers[r] as ReviewRequest).phase !== "idle") {
+    return [say(...settleStatement(b, r, rules.atomicSettle))];
+  }
+  return verdictsOn(state, i, rules).map(([, verb, reviewed]) =>
+    say(`${verb}`, withRequest(reviewed, r, { phase: "written", counted: null })),
   );
 }
 
 const reviewStatements =
-  (atomic: boolean) =>
+  (rules: Rules) =>
   (state: State, i: number): Step<State>[] => {
     const b = state.builds[i] as Build;
-    return b.reviewers.flatMap((_request, r) => reviewStatement(state, i, r, atomic));
+    return b.reviewers.flatMap((_request, r) => reviewStatement(state, i, r, rules));
   };
 
 const reviewing = (b: Build) => b.reviewers.some((request) => request.phase !== "idle");
@@ -423,9 +445,10 @@ export function buildLifecycle(options: Options = {}): Model<State> {
     atomicSettle: options.atomicSettle ?? true,
     defaultBranch: options.defaultBranch ?? false,
     images: options.images ?? false,
+    reviewLatestOnly: options.reviewLatestOnly ?? true,
   };
   const finalizeSteps = byStatement ? finalizeByStatement : finalizeAtOnce;
-  const reviewSteps = byStatement ? reviewStatements(rules.atomicSettle) : reviewerSteps;
+  const reviewSteps = byStatement ? reviewStatements(rules) : reviewerSteps(rules);
   const reviewers = byStatement ? Array.from({ length: options.reviewers ?? 2 }, () => IDLE) : [];
   return {
     name: "build lifecycle",
@@ -443,6 +466,7 @@ export function buildLifecycle(options: Options = {}): Model<State> {
       "a build fails only when it is replaced, its workflow gives up or its story does not render": every(
         (b) => b.status !== "failed" || b.superseded || b.gaveUp || b.outcome === "error",
       ),
+      "a build keeps its verdict once CI finalized a newer build": every((b) => !b.lateVerdict),
       "a build never gets more than one workflow": every((b) => b.workflows <= 1),
       "a build of a project that uploads images never opens a browser": every(
         (b) => !rules.images || !b.browserUsed,

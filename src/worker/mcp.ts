@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "./auth";
 import type { ApiTokenRow, BuildRow, Env, ProjectRow, SnapshotRow } from "./env";
+import { isReplaced, newerBuildOf } from "./newer-build";
 import { buildUrl, countSnapshots } from "./pipeline";
 import { keys, storybookPath } from "./storage";
 import { now, sha256Hex } from "./util";
@@ -127,7 +128,8 @@ const TOOLS: Tool[] = [
       "List the visual test builds of a project, newest first. Filter by branch, pull request or " +
       "commit to find the build of the change you are working on. Statuses: passed (no visual " +
       "changes), pending (changes wait for a human review), accepted, rejected, failed, or " +
-      "uploading/capturing/comparing while the build is still running.",
+      "uploading/capturing/comparing while the build is still running. A pending build with " +
+      "`outdated: true` has a newer build on its branch, which is the one a person reviews.",
     inputSchema: {
       type: "object",
       properties: {
@@ -159,18 +161,27 @@ const TOOLS: Tool[] = [
         `SELECT b.*,
            (SELECT COUNT(*) FROM snapshots s WHERE s.build_id = b.id AND s.status != 'removed') AS total,
            (SELECT COUNT(*) FROM snapshots s
-            WHERE s.build_id = b.id AND s.status IN ('changed', 'new', 'removed')) AS changes
+            WHERE s.build_id = b.id AND s.status IN ('changed', 'new', 'removed')) AS changes,
+           (b.status = 'pending' AND ${isReplaced("b")}) AS outdated
          FROM builds b WHERE ${filters.join(" AND ")} ORDER BY b.number DESC LIMIT ?`,
       )
         .bind(...values, limit)
-        .all<BuildRow & { total: number; changes: number }>();
-      return text(results.map((b) => ({ ...summarizeBuild(b), snapshots: b.total, changes: b.changes })));
+        .all<BuildRow & { total: number; changes: number; outdated: 0 | 1 }>();
+      return text(
+        results.map((b) => ({
+          ...summarizeBuild(b),
+          outdated: Boolean(b.outdated),
+          snapshots: b.total,
+          changes: b.changes,
+        })),
+      );
     },
   },
   {
     name: "get_build",
     description:
       "Get one build: its status, the counts per kind of change, the build it was compared with, " +
+      "the newer build of its branch if there is one (`newerBuild`, the one a person reviews), " +
       "and every snapshot that is not unchanged (changed, new, removed, or failed to render). " +
       "Use get_snapshot to look at the images of one of them.",
     inputSchema: {
@@ -197,6 +208,7 @@ const TOOLS: Tool[] = [
         baseBranch: build.base_branch,
         viewports: JSON.parse(build.viewports),
         baseline,
+        newerBuild: await newerBuildOf(env, build.id),
         counts: await countSnapshots(env, build.id),
         storybookUrl: storybook ? `${origin}${storybook}index.html` : undefined,
         snapshots: results.slice(0, MAX_LISTED_SNAPSHOTS).map(summarizeSnapshot),

@@ -29,7 +29,8 @@ function Chip({ tone, children }: { tone: Tone; children: React.ReactNode }) {
   return <span className={cx(styles.chip, styles[tone])}>{children}</span>;
 }
 
-export function StatusChip({ status }: { status: BuildStatus }) {
+export function StatusChip({ status, outdated = false }: { status: BuildStatus; outdated?: boolean }) {
+  if (outdated && status === "pending") return <Chip tone="neutral">Outdated</Chip>;
   return <Chip tone={BUILD_TONE[status]}>{STATUS_LABEL[status]}</Chip>;
 }
 

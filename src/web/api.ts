@@ -59,6 +59,7 @@ export interface Build {
   finishedAt: number | null;
   total?: number;
   changes?: number;
+  outdated?: boolean;
 }
 
 export type ImageKind = "current" | "baseline" | "diff";
@@ -97,6 +98,7 @@ export interface BuildDetail {
   project: Project;
   build: Build;
   baseline: { id: string; number: number; branch: string } | null;
+  newerBuild: { id: string; number: number } | null;
   counts: Counts;
   storybookUrl: string | null;
   snapshots: Snapshot[];

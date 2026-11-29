@@ -213,6 +213,29 @@ describe("reading results", () => {
     expect(await toolJson("list_builds", { limit: 1 })).toHaveLength(1);
   });
 
+  it("says which build of a branch is the one a person reviews", async () => {
+    expect((await toolJson("get_build", { buildId: featureBuild })).newerBuild).toBeNull();
+    await t.env.DB.prepare(
+      `INSERT INTO builds (id, project_id, number, branch, commit_sha, pr_number, base_branch, status,
+         viewports, created_at)
+       SELECT 'newer', project_id, 3, branch, commit_sha, pr_number, base_branch, 'pending', viewports,
+         created_at
+       FROM builds WHERE id = ?`,
+    )
+      .bind(featureBuild)
+      .run();
+
+    expect((await toolJson("list_builds")).map((b: Json) => [b.number, b.outdated])).toEqual([
+      [3, false],
+      [2, true],
+      [1, false],
+    ]);
+    expect((await toolJson("get_build", { buildId: featureBuild })).newerBuild).toEqual({
+      id: "newer",
+      number: 3,
+    });
+  });
+
   it("summarizes a build and lists only what is worth looking at", async () => {
     const b = await toolJson("get_build", { buildId: featureBuild });
     expect(b).toMatchObject({

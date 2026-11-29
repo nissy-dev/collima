@@ -107,12 +107,32 @@ describe("build list", () => {
     expect(numbers(await list("?q=%25"))).toEqual([3]);
   });
 
+  it("marks a build waiting for a review as outdated once its branch has a newer build, and no longer lists it as needing one", async () => {
+    await seed([
+      { number: 1, status: "pending", branch: "feature" },
+      { number: 2, status: "pending", branch: "feature" },
+      { number: 3, status: "pending", branch: "waiting" },
+      { number: 4, status: "uploading", branch: "waiting" },
+      { number: 5, status: "accepted", branch: "done" },
+      { number: 6, status: "passed", branch: "done" },
+      { number: 7, status: "pending", branch: "patch", pr: 1 },
+      { number: 8, status: "pending", branch: "patch", pr: 2 },
+      { number: 9, status: "pending", branch: "main", pr: 3 },
+      { number: 10, status: "passed", branch: "main" },
+      { number: 11, project: "other", status: "pending", branch: "feature" },
+    ]);
+
+    const outdated = (page: Json) => page.builds.filter((b: Json) => b.outdated).map((b: Json) => b.number);
+    expect(outdated(await list(""))).toEqual([1]);
+    expect(numbers(await list("?status=pending"))).toEqual([9, 8, 7, 3, 2]);
+  });
+
   it("filters by status, combined with the search and the cursor", async () => {
     await seed([
-      { number: 1, status: "pending", branch: "x" },
-      { number: 2, status: "failed", branch: "x" },
+      { number: 1, status: "pending", branch: "x-a" },
+      { number: 2, status: "failed", branch: "x-b" },
       { number: 3, status: "pending", branch: "y" },
-      { number: 4, status: "pending", branch: "x" },
+      { number: 4, status: "pending", branch: "x-c" },
     ]);
     expect(numbers(await list("?status=pending"))).toEqual([4, 3, 1]);
     expect(numbers(await list("?status=pending&q=x"))).toEqual([4, 1]);

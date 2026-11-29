@@ -1,4 +1,5 @@
 import { BUILD_STATUSES, type BuildRow, type BuildStatus, type Env } from "./env";
+import { isReplaced } from "./newer-build";
 
 /**
  * What a list of projects says about the builds of project `p`. A build still uploading is left out: one
@@ -22,9 +23,11 @@ export interface BuildQuery {
 
 export type ParsedBuildQuery = { ok: true; query: BuildQuery } | { ok: false; error: string };
 
+/** `outdated`: it waits for a review that a newer build of its branch now gets instead. */
 export interface ListedBuild extends BuildRow {
   total: number;
   changes: number;
+  outdated: 0 | 1;
 }
 
 export interface BuildPage {
@@ -68,10 +71,12 @@ export async function listBuilds(env: Env, projectId: string, query: BuildQuery)
   const { results } = await env.DB.prepare(
     `SELECT b.*,
        (SELECT COUNT(*) FROM snapshots s WHERE s.build_id = b.id AND s.status != 'removed') AS total,
-       (SELECT COUNT(*) FROM snapshots s WHERE s.build_id = b.id AND s.status IN ('changed', 'new')) AS changes
+       (SELECT COUNT(*) FROM snapshots s WHERE s.build_id = b.id AND s.status IN ('changed', 'new')) AS changes,
+       (b.status = 'pending' AND ${isReplaced("b")}) AS outdated
      FROM builds b
      WHERE b.project_id = ?1
        AND (?2 IS NULL OR b.status = ?2)
+       AND (?2 IS NOT 'pending' OR NOT ${isReplaced("b")})
        AND (?3 IS NULL OR b.number < ?3)
        AND (?4 IS NULL
          OR instr(lower(b.branch), ?4) > 0

@@ -9,7 +9,7 @@ describe("build lifecycle", () => {
     [
       "2 pushes to the default branch and 2 reviewers",
       { builds: 2, reviewers: 2, defaultBranch: true },
-      10_000,
+      5_000,
     ],
     [
       "2 builds of a project that uploads images and 2 reviewers",
@@ -73,6 +73,18 @@ describe("build lifecycle", () => {
         "Workflow: baseline build 0, then the step is retried",
         "Workflow: baseline build 0",
         "Workflow: fail build 0",
+      ]
+    `);
+  });
+
+  it("catches a verdict on a build that a newer one replaced when every build can be reviewed", () => {
+    const { violation } = explore(buildLifecycle({ granularity: "operation", reviewLatestOnly: false }));
+    expect(violation?.invariant).toBe("a build keeps its verdict once CI finalized a newer build");
+    expect(violation?.trace.map((s) => `${s.actor}: ${s.action}`).slice(-3)).toMatchInlineSnapshot(`
+      [
+        "CI: create build 1",
+        "CI: finalize build 1",
+        "Reviewer: accept build 0",
       ]
     `);
   });

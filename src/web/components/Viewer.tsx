@@ -274,7 +274,8 @@ export function Viewer(props: {
       </div>
       <footer className={styles.foot}>
         {s.reviewedBy ? `${s.review === "accepted" ? "Accepted" : "Rejected"} by ${s.reviewedBy}. ` : ""}
-        Keys: arrows to move, A to accept, R to reject, 1–3 to switch view, Esc to close.
+        Keys: arrows to move, {reviewable ? "A to accept, R to reject, " : ""}1–3 to switch view, Esc to
+        close.
       </footer>
     </dialog>
   );

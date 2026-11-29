@@ -32,6 +32,7 @@ import {
 import { bytesToStore, type Declaration, imageManifestOf } from "./images";
 import { browserMsToday, limits, reserveBuildToday, reserveUploadToday } from "./limits";
 import { MCP_TOKEN_PREFIX, mcp } from "./mcp";
+import { newerBuildOf } from "./newer-build";
 import { buildUrl, countSnapshots, isReviewable, reviewSnapshots } from "./pipeline";
 import { checkPng } from "./png";
 import {
@@ -753,6 +754,7 @@ function publicBuildPage(page: BuildPage) {
       ...publicBuild(build),
       total: build.total,
       changes: build.changes,
+      outdated: Boolean(build.outdated),
     })),
     next: page.next,
   };
@@ -786,6 +788,7 @@ app.get("/api/demo/builds/:id", async (c) => {
     project: publicProject(data.project),
     build: publicBuild(data.build),
     baseline: data.baseline,
+    newerBuild: await newerBuildOf(c.env, data.build.id),
     counts: await countSnapshots(c.env, data.build.id),
     storybookUrl: storybookUrlOf(data.project, `/api/demo/builds/${data.build.id}/storybook`),
     snapshots: data.snapshots.map(publicSnapshot),
@@ -947,6 +950,7 @@ api.get("/builds/:id", async (c) => {
     project: publicProject(project),
     build: publicBuild(build),
     baseline,
+    newerBuild: await newerBuildOf(c.env, build.id),
     counts: await countSnapshots(c.env, build.id),
     storybookUrl: storybookUrlOf(project, `/api/builds/${build.id}/storybook`),
     snapshots: results.map(publicSnapshot),
@@ -974,6 +978,10 @@ api.post("/builds/:id/review", async (c) => {
     .first<BuildRow>();
   if (!build) return c.json({ error: "Build not found" }, 404);
   if (!isReviewable(build)) return c.json({ error: `A ${build.status} build cannot be reviewed` }, 409);
+  const newer = await newerBuildOf(c.env, build.id);
+  if (newer) {
+    return c.json({ error: `Build #${newer.number} is newer on this branch: review that one` }, 409);
+  }
   const settled = await reviewSnapshots(c.env, build.id, {
     snapshotIds,
     review,

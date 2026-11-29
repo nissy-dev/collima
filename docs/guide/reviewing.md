@@ -19,6 +19,7 @@ The search and the status filter are kept in the URL, so you can share a link to
 | Uploading, Capturing, Comparing | The build is still running                                                      |
 | No changes                      | Every snapshot matches the baseline                                             |
 | Needs review                    | Some snapshots changed or are new and nobody has reviewed them                  |
+| Outdated                        | It needed a review, but its branch has a newer build, which is reviewed instead |
 | Accepted                        | Every change was accepted                                                       |
 | Rejected                        | At least one change was rejected                                                |
 | Failed                          | The build could not finish or a story failed to render; the build page says why |
@@ -52,8 +53,12 @@ Select a snapshot to open it. Three views show the difference with the baseline:
 
 Accept a change when it is intended, and reject it when it is a regression. A build becomes
 **Rejected** as soon as one change is rejected, and **Accepted** once every change is accepted.
-**Accept all remaining** accepts every change nobody has reviewed yet. A review can be changed later:
+**Accept all remaining** accepts every change nobody has reviewed yet. When there is more than one it
+asks first: there is no action that takes them all back. A review can be changed later:
 open the snapshot and choose the other action, or choose the same action again to undo it.
+
+Only the newest build of a branch can be reviewed. Once CI uploads the next commit, the older build
+links to the newer one and its reviews can no longer be changed.
 
 When the project has a GitHub repository and the deployment has `GITHUB_TOKEN`, collima reports the
 result as a commit status and a pull request comment. The status turns green once the changes are

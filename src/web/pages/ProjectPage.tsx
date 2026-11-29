@@ -143,7 +143,7 @@ function BuildRow({ build: b }: { build: Build }) {
             <Muted>{timeAgo(b.createdAt)}</Muted>
           </span>
           <span className={styles.status}>
-            <StatusChip status={b.status} />
+            <StatusChip status={b.status} outdated={b.outdated} />
           </span>
         </span>
       </span>

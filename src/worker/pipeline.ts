@@ -6,6 +6,7 @@ import { diffPng } from "./diff";
 import type { BuildRow, BuildStatus, Env, ProjectRow, SnapshotRow } from "./env";
 import { type Counts, reportToGitHub } from "./github";
 import { browserMsToday, limits, recordBrowserTime, snapshotsOfOtherBuildsToday } from "./limits";
+import { isReplaced } from "./newer-build";
 import { capturePath, getManifest, type ImageKind, keys } from "./storage";
 import { now, sha256Hex } from "./util";
 
@@ -694,7 +695,8 @@ export async function reviewSnapshots(
   const notNullSentinel = "all";
   await env.DB.prepare(
     `UPDATE snapshots SET review = ?, reviewed_by = ?, reviewed_at = ?
-     WHERE build_id = ? AND status IN ('changed', 'new') ${scope}`,
+     WHERE build_id = ? AND status IN ('changed', 'new') ${scope}
+       AND NOT EXISTS (SELECT 1 FROM builds x WHERE x.id = snapshots.build_id AND ${isReplaced("x")})`,
   )
     .bind(
       review,

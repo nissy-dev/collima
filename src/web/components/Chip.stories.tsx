@@ -26,6 +26,7 @@ export const BuildStatuses: Story = {
       {BUILD.map((status) => (
         <StatusChip key={status} status={status} />
       ))}
+      <StatusChip status="pending" outdated />
     </div>
   ),
 };

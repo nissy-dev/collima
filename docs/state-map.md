@@ -30,6 +30,7 @@ the capture workflow and reviewers can act on the builds of a branch. In each re
 
 - a build replaced by a newer one stays failed
 - a build fails only when it is replaced, its workflow gives up or its story does not render
+- a build keeps its verdict once CI finalized a newer build
 - a build never gets more than one workflow
 - a build of a project that uploads images never opens a browser
 - a workflow that is over does not leave its build in progress

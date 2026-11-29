@@ -144,6 +144,7 @@ export async function reviewChanges({ page, tap, pause }, origin) {
   await pause(1500);
   await tap(dialog.getByRole("button", { name: "Close" }));
   await pause(1200);
+  page.once("dialog", (confirmation) => confirmation.accept());
   await tap(page.getByRole("button", { name: /Accept all/ }));
   await page.getByText("Accepted").first().waitFor();
   await pause(2500);
