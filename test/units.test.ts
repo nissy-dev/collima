@@ -103,6 +103,7 @@ describe("limits", () => {
       maxImageBytes: 20 * 1024 * 1024,
       uploadBytesPerDay: 2000 * 1024 * 1024,
       maxBuildsPerDay: 500,
+      maxSnapshotsPerDay: 50_000,
       retentionDays: 30,
       branchIdleDays: 7,
       branchKeepDays: 7,

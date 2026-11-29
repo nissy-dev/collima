@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -225,41 +225,44 @@ describe("vrt upload", () => {
     expect(result.stderr).toContain("redirected to http://elsewhere.invalid/moved/api/ci/builds");
   });
 
-  it("follows symbolic links to files", async () => {
+  it("follows symbolic links to files inside the directory", async () => {
     const sb = await writeStorybook("linked", storybook({ "a--a": {} }));
-    const target = join(dir, "linked-index.json");
-    await writeFile(target, await readFile(join(sb, "index.json")));
-    await rm(join(sb, "index.json"));
+    const target = join(sb, "index.real.json");
+    await rename(join(sb, "index.json"), target);
     await symlink(target, join(sb, "index.json"));
-    const result = await vrt([
-      "upload",
-      sb,
-      "--url",
-      url,
-      "--token",
-      token,
-      "--branch",
-      "main",
-      "--commit",
-      "abc1234",
-      "--no-wait",
-    ]);
+    const result = await vrt(["upload", sb, "--url", url, "--token", token, ...MAIN, "--no-wait"]);
 
     expect(result).toMatchObject({ code: 0, stderr: "" });
-    expect(result.stdout).toContain("Found 2 files");
+    expect(result.stdout).toContain("Found 3 files");
   });
 
-  it("follows symbolic links to directories, and skips links to nothing", async () => {
-    const sb = await writeStorybook("linked-dir", storybook({ "a--a": {} }));
-    const assets = await writeStorybook("linked-assets", { "app.js": "1", "nested/style.css": "body{}" });
-    await symlink(assets, join(sb, "assets"));
-    await symlink(sb, join(assets, "loop"));
-    await symlink(join(dir, "nowhere"), join(sb, "favicon.ico"));
+  it("follows symbolic links to directories inside the directory, and skips links to nothing", async () => {
+    const sb = await writeStorybook("linked-dir", {
+      ...storybook({ "a--a": {} }),
+      "real-assets/app.js": "1",
+      "real-assets/nested/style.css": "body{}",
+    });
+    await symlink(join(sb, "real-assets"), join(sb, "assets"));
+    await symlink(sb, join(sb, "real-assets", "loop"));
+    await symlink(join(sb, "nowhere"), join(sb, "favicon.ico"));
     const result = await vrt(["upload", sb, "--url", url, "--token", token, ...MAIN, "--no-wait"]);
 
     expect(result.code).toBe(0);
-    expect(result.stdout).toContain("Found 4 files");
+    expect(result.stdout).toContain("Found 6 files");
     expect(result.stderr).toContain("favicon.ico, a link to nothing");
+  });
+
+  it("never uploads what a link outside the directory points to, and says which link it skipped", async () => {
+    const sb = await writeStorybook("out-link", storybook({ "a--a": {} }));
+    const outside = await writeStorybook("out-link-secrets", { "credentials.txt": "SECRET=1" });
+    await symlink(join(outside, "credentials.txt"), join(sb, "notes.txt"));
+    await symlink(outside, join(sb, "assets"));
+    const result = await vrt(["upload", sb, "--url", url, "--token", token, ...MAIN, "--no-wait"]);
+
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain("Found 2 files");
+    expect(result.stderr).toContain(`skipping ${join(sb, "notes.txt")}, a link to outside ${sb}`);
+    expect(result.stderr).toContain(`skipping ${join(sb, "assets")}, a link to outside ${sb}`);
   });
 
   it("never follows a link up the tree into the repository", async () => {
@@ -274,14 +277,16 @@ describe("vrt upload", () => {
   });
 
   it("uploads a directory that two links point to under both names", async () => {
-    const sb = await writeStorybook("two-links", storybook({ "a--a": {} }));
-    const shared = await writeStorybook("two-links-shared", { "logo.svg": "<svg/>" });
-    await symlink(shared, join(sb, "assets"));
-    await symlink(shared, join(sb, "static"));
+    const sb = await writeStorybook("two-links", {
+      ...storybook({ "a--a": {} }),
+      "shared/logo.svg": "<svg/>",
+    });
+    await symlink(join(sb, "shared"), join(sb, "assets"));
+    await symlink(join(sb, "shared"), join(sb, "static"));
     const result = await vrt(["upload", sb, "--url", url, "--token", token, ...MAIN, "--no-wait"]);
 
     expect(result.code).toBe(0);
-    expect(result.stdout).toContain("Found 4 files");
+    expect(result.stdout).toContain("Found 5 files");
   });
 
   it("uploads with the token alone, without asking GitHub for an OIDC token even when it may", async () => {

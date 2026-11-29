@@ -74,6 +74,10 @@ jobs:
 Builds of the push to the default branch are accepted automatically and become the baseline; see
 [how the baseline is chosen](reviewing.md#how-the-baseline-is-chosen).
 
+A symbolic link in the directory is followed only to a file or folder inside the directory. A link to
+anything else is skipped with a warning, so that a directory built from a pull request cannot make
+the upload send other files of the runner. Copy such files into the directory instead (`cp -L`).
+
 The CLI reads the branch, commit and pull request of `push`, `pull_request`, `pull_request_target`,
 `merge_group`, `workflow_dispatch` and `schedule` events, and of a `workflow_run` triggered by one of them.
 A merge queue build takes its pull request from the queue branch, so it is compared with the changes

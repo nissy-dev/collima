@@ -23,6 +23,8 @@ export function limits(env: Env) {
     maxImageBytes: int(env.MAX_IMAGE_MB, 20, 1, 95) * 1024 * 1024,
     uploadBytesPerDay: int(env.UPLOAD_MB_PER_DAY, 2000, 1, 1_000_000) * 1024 * 1024,
     maxBuildsPerDay: int(env.MAX_BUILDS_PER_DAY, 500, 1, 100_000),
+    /** Snapshot rows of one day's builds; with the build limit alone, a day could fill the database. */
+    maxSnapshotsPerDay: int(env.MAX_SNAPSHOTS_PER_DAY, 50_000, 1, 10_000_000),
     retentionDays: int(env.RETENTION_DAYS, 30, 1, 3650),
     /** A branch with no build for this long is deleted, whatever its commits. */
     branchIdleDays: int(env.BRANCH_IDLE_DAYS, 7, 1, 3650),
@@ -32,6 +34,26 @@ export function limits(env: Env) {
 }
 
 export const utcDay = (ms = Date.now()) => new Date(ms).toISOString().slice(0, 10);
+
+const startOfUtcDay = (ms: number) => Math.floor(ms / DAY_MS) * DAY_MS;
+
+/**
+ * Snapshot rows of the builds created today, other than `buildId`. Counted from the rows themselves, so
+ * that the rows of removed stories count too and a plan step that runs again does not count twice.
+ */
+export async function snapshotsOfOtherBuildsToday(
+  env: Env,
+  buildId: string,
+  nowMs = Date.now(),
+): Promise<number> {
+  const row = await env.DB.prepare(
+    `SELECT COUNT(*) AS n FROM snapshots
+     WHERE build_id IN (SELECT id FROM builds WHERE created_at >= ? AND id != ?)`,
+  )
+    .bind(startOfUtcDay(nowMs), buildId)
+    .first<{ n: number }>();
+  return row?.n ?? 0;
+}
 
 export async function browserMsToday(env: Env): Promise<number> {
   const row = await env.DB.prepare("SELECT browser_ms FROM usage WHERE day = ?")

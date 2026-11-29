@@ -768,6 +768,48 @@ describe("spending limits", () => {
     expect(fake.browsers).toBe(0);
   });
 
+  const snapshotRows = async () =>
+    (await t.env.DB.prepare("SELECT COUNT(*) AS n FROM snapshots").first<{ n: number }>())?.n;
+
+  it("refuses a build once today's builds hold MAX_SNAPSHOTS_PER_DAY snapshots, removed stories included", async () => {
+    t.env.MAX_SNAPSHOTS_PER_DAY = "5";
+    render({ "a--a": WHITE, "b--b": WHITE, "c--c": WHITE });
+    await build(t, token, versionedStorybook("1", ["a--a", "b--b", "c--c"]), { branch: "main" });
+    const shrunk = await build(t, token, versionedStorybook("2", ["a--a"]), { branch: "feature" });
+    expect((await detail(t, cookie, shrunk)).counts.removed).toBe(2);
+    expect(await snapshotRows()).toBe(6);
+    fake.calls.length = 0;
+
+    const refused = await build(t, token, versionedStorybook("3", ["a--a"]), { branch: "other" });
+
+    const d = await detail(t, cookie, refused);
+    expect(d.build.status).toBe("failed");
+    expect(d.build.error).toMatch(/limit of 5 snapshots .*6 so far.* needs 1.*MAX_SNAPSHOTS_PER_DAY/);
+    expect(await snapshotRows()).toBe(6);
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("counts only the snapshots of builds created today (UTC)", async () => {
+    t.env.MAX_SNAPSHOTS_PER_DAY = "2";
+    render({ "a--a": WHITE, "b--b": WHITE });
+    await build(t, token, versionedStorybook("1", ["a--a", "b--b"]), { branch: "main" });
+    await t.env.DB.prepare("UPDATE builds SET created_at = created_at - ?")
+      .bind(24 * 60 * 60 * 1000)
+      .run();
+
+    const next = await build(t, token, versionedStorybook("2", ["a--a", "b--b"]), { branch: "main" });
+
+    expect((await detail(t, cookie, next)).build.status).toBe("passed");
+  });
+
+  it("does not count a build's own snapshots against it when its plan step runs again", async () => {
+    t.env.MAX_SNAPSHOTS_PER_DAY = "2";
+    render({ "a--a": WHITE, "b--b": WHITE });
+    const id = await build(t, token, versionedStorybook("1", ["a--a", "b--b"]), { branch: "main" });
+
+    await expect(planSnapshots(t.env, id)).resolves.toBe(0);
+  });
+
   it("stops capturing once the daily browser budget is used up", async () => {
     t.env.BROWSER_MINUTES_PER_DAY = "1";
     await t.env.DB.prepare("INSERT INTO usage (day, browser_ms) VALUES (?, ?)").bind(utcDay(), 60_000).run();

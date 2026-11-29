@@ -5,7 +5,7 @@ import { browserDriver, type CaptureResult } from "./capture";
 import { diffPng } from "./diff";
 import type { BuildRow, BuildStatus, Env, ProjectRow, SnapshotRow } from "./env";
 import { type Counts, reportToGitHub } from "./github";
-import { browserMsToday, limits, recordBrowserTime } from "./limits";
+import { browserMsToday, limits, recordBrowserTime, snapshotsOfOtherBuildsToday } from "./limits";
 import { capturePath, getManifest, type ImageKind, keys } from "./storage";
 import { now, sha256Hex } from "./util";
 
@@ -82,6 +82,20 @@ function storiesOf(indexJson: string): IndexEntry[] {
   return stories as unknown as IndexEntry[];
 }
 
+/**
+ * Fails the build before it adds its `needed` snapshot rows when today's builds would then hold more than
+ * MAX_SNAPSHOTS_PER_DAY. Rows are what fills D1: each holds an id, a title and a name that CI chose.
+ */
+export async function refuseAboveDailySnapshots(env: Env, buildId: string, needed: number): Promise<void> {
+  const { maxSnapshotsPerDay } = limits(env);
+  const soFar = await snapshotsOfOtherBuildsToday(env, buildId);
+  if (soFar + needed <= maxSnapshotsPerDay) return;
+  throw new NonRetryableError(
+    `Today's limit of ${maxSnapshotsPerDay} snapshots is reached (${soFar} so far, and this build needs ` +
+      `${needed}). Builds resume at 00:00 UTC; raise MAX_SNAPSHOTS_PER_DAY to allow more.`,
+  );
+}
+
 export async function planSnapshots(env: Env, buildId: string): Promise<number> {
   const build = await getBuild(env, buildId);
   const manifest = await getManifest(env, buildId);
@@ -104,6 +118,7 @@ export async function planSnapshots(env: Env, buildId: string): Promise<number> 
         "Tag stories with vrt-skip, use fewer viewports, or raise MAX_SNAPSHOTS_PER_BUILD.",
     );
   }
+  await refuseAboveDailySnapshots(env, buildId, stories.length * viewports.length);
   const insert = env.DB.prepare(
     `INSERT OR IGNORE INTO snapshots (build_id, story_id, title, name, viewport, status)
      VALUES (?, ?, ?, ?, ?, 'queued')`,

@@ -274,6 +274,18 @@ describe("projects that take screenshots in CI", () => {
     expect(new Set(result.snapshots.map((s: Json) => s.status))).toEqual(new Set(["new"]));
   });
 
+  it("fail a build once today's builds hold MAX_SNAPSHOTS_PER_DAY snapshots", async () => {
+    t.env.MAX_SNAPSHOTS_PER_DAY = "2";
+    await imagesBuild({ a: WHITE, b: WHITE }, "main");
+
+    const { id } = await imagesBuild({ a: WHITE }, "feature");
+
+    const d = await detail(t, cookie, id);
+    expect(d.build.status).toBe("failed");
+    expect(d.build.error).toMatch(/limit of 2 snapshots .*MAX_SNAPSHOTS_PER_DAY/);
+    expect(d.snapshots).toEqual([]);
+  });
+
   it("refuse a name declared twice and more images than MAX_SNAPSHOTS_PER_BUILD", async () => {
     const twice = await declare(token, {
       images: [await imageEntry("a", WHITE), await imageEntry("a", RED)],

@@ -1,7 +1,7 @@
 import { NonRetryableError } from "cloudflare:workflows";
 import { HTTPException } from "hono/http-exception";
 import type { Env, SnapshotRow } from "./env";
-import { CAPTURE_BATCH, getBuild } from "./pipeline";
+import { CAPTURE_BATCH, getBuild, refuseAboveDailySnapshots } from "./pipeline";
 import { inspectPng } from "./png";
 import { getManifest, keys, type Manifest } from "./storage";
 
@@ -105,6 +105,7 @@ async function manifestOfBuild(env: Env, buildId: string): Promise<Manifest> {
 
 export async function planImages(env: Env, buildId: string): Promise<number> {
   const manifest = await manifestOfBuild(env, buildId);
+  await refuseAboveDailySnapshots(env, buildId, Object.keys(manifest).length);
   const insert = env.DB.prepare(
     `INSERT OR IGNORE INTO snapshots (build_id, story_id, title, name, viewport, status)
      VALUES (?, ?, ?, ?, ?, 'queued')`,

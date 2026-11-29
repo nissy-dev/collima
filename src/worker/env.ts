@@ -19,6 +19,7 @@ export interface Env {
   MAX_IMAGE_MB?: string;
   UPLOAD_MB_PER_DAY?: string;
   MAX_BUILDS_PER_DAY?: string;
+  MAX_SNAPSHOTS_PER_DAY?: string;
   RETENTION_DAYS?: string;
   BRANCH_IDLE_DAYS?: string;
   BRANCH_KEEP_DAYS?: string;

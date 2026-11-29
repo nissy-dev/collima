@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
-import { dirname, join, relative, sep } from "node:path";
+import { join, relative, sep } from "node:path";
 import { parseArgs } from "node:util";
 
 const HELP = `Usage: vrt upload <storybook-dir> [options]
@@ -148,25 +148,38 @@ function detectGit() {
   };
 }
 
-/** Every directory above the Storybook, so that a link up the tree is not followed into the repository. */
-function parentsOf(real) {
-  const parents = new Set();
-  for (let dir = dirname(real); !parents.has(dir); dir = dirname(dir)) parents.add(dir);
-  return parents;
+/**
+ * What a symbolic link leads to, or null with a warning when it is not uploaded. The directory may come from
+ * a pull request while the upload runs with the token, so a link is followed only to what is inside the
+ * directory: one to a file of the runner (/proc/self/environ, ../.env) would upload that file.
+ */
+async function linkTarget(path, root) {
+  const real = await realpath(path).catch(() => null);
+  if (!real) {
+    console.warn(`vrt: skipping ${path}, a link to nothing`);
+    return null;
+  }
+  if (real !== root.real && !real.startsWith(root.real + sep)) {
+    console.warn(`vrt: skipping ${path}, a link to outside ${root.dir}`);
+    return null;
+  }
+  return stat(real);
 }
 
-/** Follows symbolic links to files and directories, which readdir's recursive mode does not on every Node. */
-async function listFiles(dir, ancestors) {
+/**
+ * Follows symbolic links to files and directories inside `root`, which readdir's recursive mode does not on
+ * every Node. `ancestors` are the directories being listed, so that a link back to one of them ends there.
+ */
+async function listFiles(dir, root, ancestors = new Set()) {
   const real = await realpath(dir);
   if (ancestors.has(real)) return [];
   const inside = new Set(ancestors).add(real);
   const out = [];
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
-    const target = entry.isSymbolicLink() ? await stat(path).catch(() => null) : entry;
-    if (!target) console.warn(`vrt: skipping ${path}, a link to nothing`);
-    else if (target.isDirectory()) out.push(...(await listFiles(path, inside)));
-    else if (target.isFile()) out.push(path);
+    const target = entry.isSymbolicLink() ? await linkTarget(path, root) : entry;
+    if (target?.isDirectory()) out.push(...(await listFiles(path, root, inside)));
+    else if (target?.isFile()) out.push(path);
   }
   return out;
 }
@@ -317,7 +330,7 @@ function createClient(url, token) {
 async function describeFiles(dir, include = () => true) {
   const files = [];
   const byHash = new Map();
-  for (const path of await listFiles(dir, parentsOf(await realpath(dir)))) {
+  for (const path of await listFiles(dir, { dir, real: await realpath(dir) })) {
     const relativePath = relative(dir, path).split(sep).join("/");
     if (!include(relativePath)) continue;
     const bytes = await readFile(path);

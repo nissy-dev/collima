@@ -32,6 +32,7 @@ new record and set the old one's status to `Superseded by NNNN`.
 - [0009. Keep capture steps within their timeout](design/0009-capture-steps-within-their-timeout.md)
 - [0010. Review screenshots taken in CI](design/0010-screenshots-from-ci.md)
 - [0011. Publish several demo projects, including screenshots from Vitest](design/0011-several-demo-projects.md)
+- [0012. Bound the snapshots CI can add in a day, and what the CLI reads](design/0012-daily-snapshot-limit.md)
 
 ## ADRs
 
