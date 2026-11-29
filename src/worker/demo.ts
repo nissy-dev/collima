@@ -1,4 +1,4 @@
-import { type BuildPage, type BuildQuery, listBuilds } from "./build-list";
+import { type BuildPage, type BuildQuery, listBuilds, PROJECT_BUILD_SUMMARY } from "./build-list";
 import type { BuildRow, Env, ProjectRow, SnapshotRow } from "./env";
 import { type ImageKind, keys } from "./storage";
 
@@ -42,9 +42,7 @@ export async function listDemoProjects(env: Env): Promise<DemoProjectSummary[] |
   const scope = demoScope(env);
   if (!scope) return null;
   const { results } = await env.DB.prepare(
-    `SELECT p.*, (SELECT COUNT(*) FROM builds b WHERE b.project_id = p.id) AS build_count,
-            (SELECT status FROM builds b WHERE b.project_id = p.id ORDER BY number DESC LIMIT 1) AS last_status,
-            (SELECT created_at FROM builds b WHERE b.project_id = p.id ORDER BY number DESC LIMIT 1) AS last_build_at
+    `SELECT p.*, ${PROJECT_BUILD_SUMMARY}
      FROM projects p JOIN json_each(?) AS listed ON listed.value = p.id
      ORDER BY listed.key`,
   )

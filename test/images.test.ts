@@ -326,3 +326,73 @@ describe("projects that take screenshots in CI", () => {
     expect((await call(t, `${link}home`)).status).toBe(404);
   });
 });
+
+describe("a pull request number that is not one", () => {
+  const image = [{ name: "a", hash: "a".repeat(64), size: 10 }];
+
+  it.each([
+    ["a string", "7"],
+    ["zero", 0],
+    ["a fraction", 1.5],
+    ["a negative number", -1],
+    ["a list", [7]],
+  ])("is refused when it is %s, instead of declaring a push", async (_name, pr) => {
+    const res = await declare(token, { pr, images: image });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as Json).error).toBe("pr must be a pull request number");
+  });
+
+  it("is a push when it is left out or null", async () => {
+    for (const pr of [undefined, null]) {
+      expect((await declare(token, { pr, images: image })).status).toBe(200);
+    }
+  });
+});
+
+describe("a PNG that ends early", () => {
+  it("is refused as truncated, not with the runtime's own words", async () => {
+    const png = await encodePng({ width: 40, height: 20, data: new Uint8Array(40 * 20 * 4).fill(7) });
+    const cut = png.slice(0, png.byteLength - 20);
+    const hash = await sha256Hex(cut);
+    const declared = await declare(token, { images: [{ name: "a", hash, size: cut.byteLength }] });
+    const build = (await declared.json()) as Json;
+    const res = await call(t, `/api/ci/builds/${build.id}/files/${hash}`, { method: "PUT", token, raw: cut });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as Json).error).toBe(
+      "The image cannot be compared: The PNG data is truncated",
+    );
+  });
+});
+
+describe("an image name with nothing to read", () => {
+  it.each([[" "], ["a/ /b"], ["　"], ["folder/ "]])(
+    "refuses %j, which the list would show as blank",
+    async (name) => {
+      const res = await declare(token, { images: [{ name, hash: "a".repeat(64), size: 10 }] });
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as Json).error).toContain("Invalid image name");
+    },
+  );
+
+  it("keeps spaces inside a name", async () => {
+    const res = await declare(token, {
+      images: [{ name: "sign in/empty state", hash: "a".repeat(64), size: 10 }],
+    });
+    expect(res.status).toBe(200);
+  });
+});
+
+describe("a build that was declared and never finalized", () => {
+  const projects = async () => ((await (await call(t, "/api/projects", { cookie })).json()) as Json).projects;
+
+  it("is not the project's last build in the list of projects", async () => {
+    await declare(token, { images: [{ name: "a", hash: "a".repeat(64), size: 10 }] });
+    expect(await projects()).toEqual([
+      expect.objectContaining({ buildCount: 0, lastStatus: null, lastBuildAt: null }),
+    ]);
+
+    await imagesBuild({ a: WHITE }, "main");
+    await declare(token, { images: [{ name: "a", hash: "b".repeat(64), size: 10 }] });
+    expect(await projects()).toEqual([expect.objectContaining({ buildCount: 1, lastStatus: "accepted" })]);
+  });
+});

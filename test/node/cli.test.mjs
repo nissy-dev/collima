@@ -797,3 +797,45 @@ describe("vrt upload-images", () => {
     expect(other.stderr).toContain("vrt upload-images");
   });
 });
+
+describe("what the CLI says when its input is wrong", () => {
+  it("refuses a pull request number that is not a positive integer, instead of uploading as a push", async () => {
+    const sb = await writeStorybook("bad-pr", storybook({ "a--a": {} }));
+    for (const pr of ["abc", "0", "-3", "1.5", "7x"]) {
+      const result = await vrt([
+        "upload",
+        sb,
+        "--url",
+        url,
+        "--token",
+        token,
+        ...MAIN,
+        `--pr=${pr}`,
+        "--no-wait",
+      ]);
+      expect(result.code, pr).toBe(2);
+      expect(result.stderr, pr).toContain("--pr must be a pull request number");
+    }
+    expect(await builds()).toEqual([]);
+  });
+
+  it("names the screenshot that the server refused", async () => {
+    const imagesToken = await createProject(t, cookie, "screens-bad", { capture: "images" });
+    const screenshots = await writeStorybook("shots-bad", {
+      "ok.png": await solid(4, 4, [255, 255, 255]),
+      "broken/half.png": "not a png",
+    });
+    const result = await vrt([
+      "upload-images",
+      screenshots,
+      "--url",
+      url,
+      "--token",
+      imagesToken,
+      ...MAIN,
+      "--no-wait",
+    ]);
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("broken/half.png: The image cannot be compared: Not a PNG");
+  });
+});

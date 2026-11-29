@@ -1034,3 +1034,30 @@ describe("settleBuild", () => {
     });
   });
 });
+
+describe("an index.json that is not a Storybook's", () => {
+  it.each([
+    ["is not JSON", "not json"],
+    ["lists an entry that is not an object", JSON.stringify({ v: 5, entries: { a: null } })],
+    ["has no object of entries", JSON.stringify({ v: 5, entries: "a" })],
+    ["is not an object", "5"],
+  ])("fails the build with a reason a person can act on when it %s", async (_name, index) => {
+    const id = await build(
+      t,
+      token,
+      { "index.json": index, "iframe.html": "<html></html>" },
+      { branch: "main" },
+    );
+    expect((await detail(t, cookie, id)).build).toMatchObject({
+      status: "failed",
+      error: "index.json is not a Storybook index: build the Storybook again (Storybook 7 or later)",
+    });
+  });
+
+  it("says which field of which story is wrong", async () => {
+    const id = await build(t, token, storybook({ "a--a": { title: "" } }), { branch: "main" });
+    expect((await detail(t, cookie, id)).build.error).toBe(
+      "The title of the story a--a in index.json must be 1 to 1000 characters",
+    );
+  });
+});

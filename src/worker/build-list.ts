@@ -1,5 +1,16 @@
 import { BUILD_STATUSES, type BuildRow, type BuildStatus, type Env } from "./env";
 
+/**
+ * What a list of projects says about the builds of project `p`. A build still uploading is left out: one
+ * that CI never finalized would otherwise stay the project's last build until retention deletes it.
+ */
+export const PROJECT_BUILD_SUMMARY = `
+  (SELECT COUNT(*) FROM builds b WHERE b.project_id = p.id AND b.status != 'uploading') AS build_count,
+  (SELECT status FROM builds b WHERE b.project_id = p.id AND b.status != 'uploading'
+   ORDER BY number DESC LIMIT 1) AS last_status,
+  (SELECT created_at FROM builds b WHERE b.project_id = p.id AND b.status != 'uploading'
+   ORDER BY number DESC LIMIT 1) AS last_build_at`;
+
 export const BUILD_PAGE_SIZE = 50;
 export const MAX_BUILD_QUERY_LENGTH = 200;
 

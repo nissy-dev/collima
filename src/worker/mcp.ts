@@ -74,7 +74,11 @@ function summarizeSnapshot(s: SnapshotRow) {
 
 async function projectId(env: Env, args: Record<string, unknown>): Promise<string> {
   const requested = str(args.project);
-  if (requested) return requested;
+  if (requested) {
+    const found = await env.DB.prepare("SELECT 1 FROM projects WHERE id = ?").bind(requested).first();
+    if (found) return requested;
+    throw new ToolResultError(`Project ${requested} not found. Call list_projects to see the project ids.`);
+  }
   const { results } = await env.DB.prepare("SELECT id FROM projects LIMIT 2").all<{ id: string }>();
   if (results.length === 1 && results[0]) return results[0].id;
   throw new ToolResultError("project is required. Call list_projects to see the project ids.");

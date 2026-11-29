@@ -155,8 +155,13 @@ async function inflateAtMost(
   const source = new Response(compressed.slice()).body;
   if (!source) throw new Error("Could not read the PNG data");
   const reader = source.pipeThrough(new DecompressionStream("deflate")).getReader();
+  // The stream rejects with the runtime's own words when the data ends early or is not deflate.
+  const next = () =>
+    reader.read().catch(() => {
+      throw new Error("The PNG data is truncated");
+    });
   let total = 0;
-  for (let read = await reader.read(); !read.done; read = await reader.read()) {
+  for (let read = await next(); !read.done; read = await next()) {
     if (total + read.value.byteLength > maxBytes) {
       await reader.cancel();
       throw new Error("The PNG holds more data than its header allows");

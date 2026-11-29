@@ -225,6 +225,13 @@ async function readOptions() {
   };
 }
 
+/** A value that is not a number would be sent as no pull request, and the upload would count as a push. */
+function pullRequestNumber(value) {
+  if (!value) return undefined;
+  if (!/^[1-9]\d*$/.test(value)) fail(`--pr must be a pull request number, not "${value}".`);
+  return Number(value);
+}
+
 function buildMeta(values) {
   const detected = detectGit();
   const branch = values.branch || detected.branch;
@@ -242,7 +249,7 @@ function buildMeta(values) {
     branch,
     commit,
     message: detected.message,
-    pr: values.pr ? Number(values.pr) : detected.pr,
+    pr: pullRequestNumber(values.pr) ?? detected.pr,
     baseBranch: values["base-branch"] || detected.baseBranch,
     viewports: values.viewports ? values.viewports.split(",").map((v) => Number(v.trim())) : undefined,
   };
@@ -388,7 +395,12 @@ async function main() {
   await Promise.all(
     Array.from({ length: 8 }, async () => {
       for (let hash = queue.shift(); hash; hash = queue.shift()) {
-        await call("PUT", `/builds/${build.id}/files/${hash}`, await readFile(byHash.get(hash)), true);
+        const path = byHash.get(hash);
+        await call("PUT", `/builds/${build.id}/files/${hash}`, await readFile(path), true).catch((err) => {
+          throw new Error(`${relative(options.dir, path).split(sep).join("/")}: ${err.message}`, {
+            cause: err,
+          });
+        });
       }
     }),
   );

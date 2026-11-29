@@ -89,6 +89,14 @@ describe("capture workflow on the Workflows engine", () => {
     expect(fake.calls).toHaveLength(120);
   });
 
+  it("gives the reason of a step that must not be retried without the engine's name for the error", async () => {
+    const id = await buildWithEngine(storybook({ "a--docs": { type: "docs" } }), "main");
+    expect((await detail(t, cookie, id)).build).toMatchObject({
+      status: "failed",
+      error: "The Storybook contains no stories to capture",
+    });
+  });
+
   it("ends the workflow normally when the build itself fails", async () => {
     fake.renders.set("a--a", { error: "boom" });
     const id = await buildWithEngine(storybook({ "a--a": {} }), "main");

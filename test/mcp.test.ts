@@ -349,3 +349,13 @@ describe("what a token may do", () => {
     expect((await lastUsed()).filter(Boolean)[0]).toBeGreaterThan(1000);
   });
 });
+
+describe("list_builds for a project that does not exist", () => {
+  it("says so, instead of answering with no builds as if the branch had none", async () => {
+    const result = await tool("list_builds", { project: "no-such-project" });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toBe(
+      "Project no-such-project not found. Call list_projects to see the project ids.",
+    );
+  });
+});

@@ -202,7 +202,7 @@ function SnapshotFilters({ filter }: { filter: ReturnType<typeof useSnapshotFilt
           <SearchBox label="Search snapshots" value={filter.search} onChange={filter.setSearch} />
         </Toolbar>
       )}
-      {filter.nothingFound && <Lede>No story matches this search.</Lede>}
+      {filter.nothingFound && <Lede>No snapshot matches this search.</Lede>}
       <Tabs tabs={filter.tabs} active={filter.active?.key} onSelect={filter.setFilter} />
     </>
   );

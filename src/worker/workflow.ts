@@ -86,6 +86,12 @@ async function captureKindOf(env: Env, buildId: string): Promise<CaptureKind> {
   return row.capture;
 }
 
+/** The Workflows engine hands a step's error back with its class name in front of the message. */
+function reasonOf(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  return message.replace(/^NonRetryableError: /, "");
+}
+
 export async function runCapture(env: Env, buildId: string, step: WorkflowStep): Promise<void> {
   const sessionIds: SessionIds = [];
   try {
@@ -108,7 +114,7 @@ export async function runCapture(env: Env, buildId: string, step: WorkflowStep):
       await finishBuild(env, buildId);
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = reasonOf(err);
     await step.do("fail", async () => {
       await closeAll(env, sessionIds);
       await failBuild(env, buildId, message);

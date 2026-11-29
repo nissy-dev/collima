@@ -29,11 +29,11 @@ function imageName(value: unknown): string {
     typeof value === "string" &&
     value.length <= MAX_NAME_CHARS &&
     NAME_RE.test(value) &&
-    !value.includes("//");
+    value.split("/").every((part) => part.trim() !== "");
   if (valid) return value;
   throw badRequest(
     `Invalid image name: ${String(value).slice(0, 100)}. A name is 1 to ${MAX_NAME_CHARS} characters, ` +
-      "without control characters, empty folders or a leading or trailing slash.",
+      "without control characters, empty or blank folders or a leading or trailing slash.",
   );
 }
 

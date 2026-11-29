@@ -10,7 +10,7 @@ import {
   logout,
   resolveIdentity,
 } from "./auth";
-import { type BuildPage, listBuilds, parseBuildQuery } from "./build-list";
+import { type BuildPage, listBuilds, PROJECT_BUILD_SUMMARY, parseBuildQuery } from "./build-list";
 import {
   demoAvailability,
   demoStorybookBuildId,
@@ -249,12 +249,19 @@ function declarationOf(body: JsonObject, capture: CaptureKind, env: Env): Declar
   return { kind: "images", manifest: imageManifestOf(body.images, imageLimits) };
 }
 
+/** Refused, not ignored: a build declared without its pull request counts as a push, which the default branch accepts. */
+function pullRequestOf(value: unknown): number | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (Number.isInteger(value) && (value as number) > 0) return value as number;
+  throw badRequest("pr must be a pull request number");
+}
+
 function parseBuildRequest(body: JsonObject, project: ProjectRow, env: Env): BuildRequest {
   return {
     ...checkCommitAndBranch(body),
     declaration: declarationOf(body, project.capture, env),
     message: optionalString(body.message, "message"),
-    pr: Number.isInteger(body.pr) && (body.pr as number) > 0 ? (body.pr as number) : undefined,
+    pr: pullRequestOf(body.pr),
     baseBranch: optionalString(body.baseBranch, "baseBranch", 255),
     uploadKey: optionalString(body.uploadKey, "uploadKey", 64),
   };
@@ -812,10 +819,7 @@ app.get("/api/demo/builds/:id/storybook", async (c) => {
 
 api.get("/projects", async (c) => {
   const { results } = await c.env.DB.prepare(
-    `SELECT p.*, (SELECT COUNT(*) FROM builds b WHERE b.project_id = p.id) AS build_count,
-            (SELECT status FROM builds b WHERE b.project_id = p.id ORDER BY number DESC LIMIT 1) AS last_status,
-            (SELECT created_at FROM builds b WHERE b.project_id = p.id ORDER BY number DESC LIMIT 1) AS last_build_at
-     FROM projects p ORDER BY p.created_at DESC`,
+    `SELECT p.*, ${PROJECT_BUILD_SUMMARY} FROM projects p ORDER BY p.created_at DESC`,
   ).all<
     ProjectRow & {
       build_count: number;

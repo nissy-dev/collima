@@ -52,12 +52,34 @@ function checkStoryFields(stories: IndexEntry[]): void {
       const value: unknown = story[field];
       if (typeof value !== "string" || value.length === 0 || value.length > MAX_STORY_FIELD_CHARS) {
         throw new NonRetryableError(
-          `The story ${String(story.id).slice(0, 100)} in index.json needs a ${field} of 1 to ` +
+          `The ${field} of the story ${String(story.id).slice(0, 100)} in index.json must be 1 to ` +
             `${MAX_STORY_FIELD_CHARS} characters`,
         );
       }
     }
   }
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** index.json is uploaded: what is not an index fails the build once, with a reason, instead of throwing in a retried step. */
+function storiesOf(indexJson: string): IndexEntry[] {
+  const notAnIndex = new NonRetryableError(
+    "index.json is not a Storybook index: build the Storybook again (Storybook 7 or later)",
+  );
+  let index: unknown;
+  try {
+    index = JSON.parse(indexJson);
+  } catch {
+    throw notAnIndex;
+  }
+  if (!isObject(index)) throw notAnIndex;
+  const entries = index.entries ?? index.stories ?? {};
+  if (!isObject(entries)) throw notAnIndex;
+  const stories = Object.values(entries);
+  if (!stories.every(isObject)) throw notAnIndex;
+  return stories as unknown as IndexEntry[];
 }
 
 export async function planSnapshots(env: Env, buildId: string): Promise<number> {
@@ -67,12 +89,8 @@ export async function planSnapshots(env: Env, buildId: string): Promise<number> 
   if (!indexHash) throw new Error("index.json is missing from the uploaded Storybook");
   const indexObj = await env.BUCKET.get(keys.file(build.project_id, indexHash));
   if (!indexObj) throw new Error("index.json was not uploaded");
-  const index = (await indexObj.json()) as {
-    entries?: Record<string, IndexEntry>;
-    stories?: Record<string, IndexEntry>;
-  };
-  const stories = Object.values(index.entries ?? index.stories ?? {}).filter(
-    (e) => (e.type ?? "story") === "story" && !e.tags?.includes(SKIP_TAG),
+  const stories = storiesOf(await indexObj.text()).filter(
+    (e) => (e.type ?? "story") === "story" && !(Array.isArray(e.tags) && e.tags.includes(SKIP_TAG)),
   );
   if (stories.length === 0) throw new NonRetryableError("The Storybook contains no stories to capture");
   checkStoryFields(stories);
