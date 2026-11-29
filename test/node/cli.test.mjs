@@ -437,6 +437,42 @@ describe("vrt upload", () => {
     expect(await builds()).toEqual([]);
   });
 
+  it("sends the message of the commit given with --commit, not of the checkout", async () => {
+    const repo = await writeStorybook("other-commit", storybook({ "a--a": {} }));
+    const git = (...args) =>
+      new Promise((resolve, reject) =>
+        execFile(
+          "git",
+          ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
+          { cwd: repo, env: { PATH: process.env.PATH, HOME: repo, GIT_CONFIG_NOSYSTEM: "1" } },
+          (error, stdout) => (error ? reject(error) : resolve(stdout.trim())),
+        ),
+      );
+    await git("init", "-q", "-b", "main");
+    await git("commit", "-q", "--allow-empty", "-m", "Older change");
+    const older = await git("rev-parse", "HEAD");
+    await git("commit", "-q", "--allow-empty", "-m", "Checked-out change");
+    const upload = (commit) =>
+      new Promise((resolve) =>
+        execFile(
+          process.execPath,
+          [join(process.cwd(), "cli/vrt.mjs"), "upload", repo, "--commit", commit, "--no-wait"],
+          { cwd: repo, env: { PATH: process.env.PATH, VRT_URL: url, VRT_TOKEN: token } },
+          (error) => resolve(error ? error.code : 0),
+        ),
+      );
+
+    expect(await upload(older)).toBe(0);
+    expect(await upload("1".repeat(40))).toBe(0);
+    expect(await upload(await git("rev-parse", "--short", "HEAD"))).toBe(0);
+
+    expect((await builds()).map((build) => build.message).reverse()).toEqual([
+      "Older change",
+      null,
+      "Checked-out change",
+    ]);
+  });
+
   it("takes the pull request of a merge queue run behind a workflow_run", async () => {
     const sb = await writeStorybook("queued-run", storybook({ "a--a": {} }));
     const queue = "gh-readonly-queue/main/pr-12-0123456789abcdef0123456789abcdef01234567";

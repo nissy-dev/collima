@@ -245,6 +245,12 @@ function pullRequestNumber(value) {
   return Number(value);
 }
 
+/** The detected message describes the detected commit: another commit gets its own, or none when git lacks it. */
+function messageOf(commit, detected) {
+  if (detected.commit?.startsWith(commit)) return detected.message;
+  return git("log", "-1", "--pretty=%s", "--end-of-options", `${commit}^{commit}`, "--") || undefined;
+}
+
 function buildMeta(values) {
   const detected = detectGit();
   const branch = values.branch || detected.branch;
@@ -261,7 +267,7 @@ function buildMeta(values) {
   return {
     branch,
     commit,
-    message: detected.message,
+    message: messageOf(commit, detected),
     pr: pullRequestNumber(values.pr) ?? detected.pr,
     baseBranch: values["base-branch"] || detected.baseBranch,
     viewports: values.viewports ? values.viewports.split(",").map((v) => Number(v.trim())) : undefined,
