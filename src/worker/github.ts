@@ -47,7 +47,7 @@ async function gh(env: Env, method: string, path: string, body?: unknown): Promi
   });
 }
 
-function commentBody(project: ProjectRow, build: BuildRow, counts: Counts, url: string, marker: string) {
+function commentBody(project: ProjectRow, build: BuildRow, counts: Counts, url: string) {
   const { text } = describeBuild(build, counts);
   const icon = { passed: "✅", accepted: "✅", pending: "🟡", rejected: "❌", failed: "💥" }[
     build.status as string
@@ -64,7 +64,6 @@ function commentBody(project: ProjectRow, build: BuildRow, counts: Counts, url: 
     .join("\n");
   const failed = build.status === "failed";
   return [
-    marker,
     `### ${icon ?? "⏳"} Visual tests — ${project.name}`,
     "",
     `**${failed ? "Build failed" : text}** · [Review build #${build.number}](${url}) · \`${build.commit_sha.slice(0, 7)}\``,
@@ -79,6 +78,50 @@ function commentBody(project: ProjectRow, build: BuildRow, counts: Counts, url: 
  * no link, mention, image or HTML from it.
  */
 const asCode = (text: string) => `\`${text.replace(/[`\r\n]/g, " ")}\``;
+
+async function postedCommentId(env: Env, projectId: string, prNumber: number): Promise<number | null> {
+  const row = await env.DB.prepare(
+    "SELECT comment_id FROM pr_comments WHERE project_id = ? AND pr_number = ?",
+  )
+    .bind(projectId, prNumber)
+    .first<{ comment_id: number }>();
+  return row?.comment_id ?? null;
+}
+
+async function rememberComment(env: Env, projectId: string, prNumber: number, commentId: number) {
+  await env.DB.prepare(
+    `INSERT INTO pr_comments (project_id, pr_number, comment_id) VALUES (?, ?, ?)
+     ON CONFLICT (project_id, pr_number) DO UPDATE SET comment_id = excluded.comment_id`,
+  )
+    .bind(projectId, prNumber, commentId)
+    .run();
+}
+
+const COMMENT_DELETED = 404;
+
+/**
+ * Updates the comment collima posted on the pull request, or posts one. Which comment that is comes
+ * from pr_comments only: anyone can comment on a pull request, so a comment is never found by its text.
+ */
+async function writeComment(env: Env, project: ProjectRow, prNumber: number, body: string): Promise<void> {
+  const issues = `/repos/${project.repo}/issues`;
+  const posted = await postedCommentId(env, project.id, prNumber);
+  if (posted !== null) {
+    const updated = await gh(env, "PATCH", `${issues}/comments/${posted}`, { body });
+    if (updated.ok) return;
+    if (updated.status !== COMMENT_DELETED) {
+      console.warn("GitHub comment failed", updated.status, await updated.text());
+      return;
+    }
+  }
+  const created = await gh(env, "POST", `${issues}/${prNumber}/comments`, { body });
+  if (!created.ok) {
+    console.warn("GitHub comment failed", created.status, await created.text());
+    return;
+  }
+  const { id } = (await created.json()) as { id?: unknown };
+  if (typeof id === "number" && Number.isInteger(id)) await rememberComment(env, project.id, prNumber, id);
+}
 
 export async function reportToGitHub(
   env: Env,
@@ -102,17 +145,7 @@ export async function reportToGitHub(
     const inProgress = ["uploading", "capturing", "comparing"].includes(build.status);
     if (!comment || !build.pr_number || inProgress) return;
 
-    const marker = `<!-- collima:${project.id} -->`;
-    const body = commentBody(project, build, counts, url, marker);
-    const base = `/repos/${project.repo}/issues`;
-    const listRes = await gh(env, "GET", `${base}/${build.pr_number}/comments?per_page=100`);
-    const existing = listRes.ok
-      ? ((await listRes.json()) as { id: number; body?: string }[]).find((c) => c.body?.includes(marker))
-      : undefined;
-    const commentRes = existing
-      ? await gh(env, "PATCH", `${base}/comments/${existing.id}`, { body })
-      : await gh(env, "POST", `${base}/${build.pr_number}/comments`, { body });
-    if (!commentRes.ok) console.warn("GitHub comment failed", commentRes.status, await commentRes.text());
+    await writeComment(env, project, build.pr_number, commentBody(project, build, counts, url));
   } catch (err) {
     // A GitHub failure must not fail the build or the review.
     console.warn("GitHub reporting failed", err);

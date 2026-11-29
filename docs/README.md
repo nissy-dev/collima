@@ -53,3 +53,4 @@ new record and set the old one's status to `Superseded by NNNN`.
 - [0016. Serve uploaded Storybooks sandboxed behind short-lived links](adr/0016-short-lived-storybook-links.md)
 - [0017. Take screenshots from CI through the same routes, files and workflow](adr/0017-screenshots-from-ci-through-the-same-pipeline.md)
 - [0018. Isolate several public demo projects, scoped by configuration](adr/0018-several-isolated-demo-projects.md)
+- [0019. Remember the pull request comment by its id](adr/0019-remember-the-pull-request-comment.md)

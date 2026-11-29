@@ -38,7 +38,7 @@ export async function makeTestEnv(
     onWorkflowCreate: null,
     async reset() {
       await bindings.DB.batch(
-        ["snapshots", "builds", "files", "projects", "usage", "api_tokens"].map((table) =>
+        ["snapshots", "builds", "files", "pr_comments", "projects", "usage", "api_tokens"].map((table) =>
           bindings.DB.prepare(`DELETE FROM ${table}`),
         ),
       );
