@@ -1,11 +1,11 @@
 # collima
 
-**Visual regression testing for Storybook that costs a few dollars a month, runs in your own Cloudflare
-account, and works with your coding agents over MCP.**
+**Visual regression testing for Storybook, and for the screenshots your tests take, that costs a few
+dollars a month, runs in your own Cloudflare account, and works with your coding agents over MCP.**
 
-CI uploads your built Storybook. collima screenshots every story in a real browser, compares each one
-with the baseline, and shows what changed so that you can accept or reject it, and reports the result
-on the pull request.
+CI uploads your built Storybook, and collima screenshots every story in a real browser. Or CI uploads
+the screenshots your Vitest or Playwright tests took. collima compares each one with the baseline,
+shows what changed so that you can accept or reject it, and reports the result on the pull request.
 
 - **Pay for browser time, not per snapshot.** About $5 a month for 35,000 snapshots and about $17 for
   500,000, on Workers Paid ([estimate](docs/guide/cost-and-limits.md)). Daily budgets keep a mistake

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Self-hosted visual regression testing review site for Storybook, running entirely on Cloudflare.",
+  "description": "Self-hosted visual regression testing for Storybook and for screenshots taken in CI, running entirely on Cloudflare.",
   "scripts": {
     "dev": "vite dev",
     "build": "vite build",
