@@ -349,6 +349,13 @@ async function describeFiles(dir, include = () => true) {
 
 const PNG_EXTENSION = /\.png$/i;
 
+async function describeImages(dir) {
+  const described = await describeFiles(dir, (path) => PNG_EXTENSION.test(path));
+  const empty = described.files.find((file) => file.size === 0);
+  if (empty) fail(`${empty.path} is an empty file. Check that the test finished writing the screenshot.`);
+  return described;
+}
+
 const COMMANDS = {
   upload: {
     defaultDir: "storybook-static",
@@ -359,7 +366,7 @@ const COMMANDS = {
   "upload-images": {
     defaultDir: undefined,
     missingHint: "Run the tests that write your screenshots first.",
-    describe: (dir) => describeFiles(dir, (path) => PNG_EXTENSION.test(path)),
+    describe: describeImages,
     declare: (files) => ({
       images: files.map(({ path, hash, size }) => ({ name: path.replace(PNG_EXTENSION, ""), hash, size })),
     }),

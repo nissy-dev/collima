@@ -99,11 +99,11 @@ function useReview(id: string, reload: () => Promise<unknown>, data: BuildDetail
           body: { snapshotIds: target.snapshotIds, review: value },
         });
         setFailures((current) => reviewSaved(current, target));
-        await reload();
       } catch (err) {
         setReason(err instanceof Error ? err.message : String(err));
         setFailures((current) => reviewFailed(current, target, value));
       }
+      await reload();
     },
     [id, reload],
   );

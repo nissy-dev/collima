@@ -13,7 +13,7 @@ beforeAll(async () => {
 });
 afterAll(() => t.dispose());
 beforeEach(async () => {
-  t.reset();
+  await t.reset();
   forgetSigningKey();
   await t.env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('signing_key', ?)")
     .bind(KEY)

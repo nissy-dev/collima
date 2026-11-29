@@ -787,6 +787,16 @@ describe("vrt upload-images", () => {
     expect((await uploadImages(screenshots)).stderr).toContain("No files to upload");
   });
 
+  it("names a screenshot that is an empty file before it creates a build", async () => {
+    const screenshots = await writeStorybook("shots-blank", { "home.png": WHITE, "button/hover.png": "" });
+    const result = await uploadImages(screenshots);
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("button/hover.png is an empty file");
+    expect(await call(t, "/api/projects/screens", { cookie }).then((res) => res.json())).toMatchObject({
+      builds: [],
+    });
+  });
+
   it("is what the action runs when images-dir is set", async () => {
     const screenshots = await writeStorybook("action-shots", { "home.png": WHITE });
     t.onWorkflowCreate = async (id) => void (await runWorkflow(t, id));

@@ -15,8 +15,8 @@ beforeAll(async () => {
   t = await createTestEnv();
 });
 afterAll(() => t.dispose());
-beforeEach(() => {
-  t.reset();
+beforeEach(async () => {
+  await t.reset();
   clearTemplateCheckCache();
   now = 0;
   vi.spyOn(Date, "now").mockImplementation(() => now);
